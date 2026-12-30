@@ -12,7 +12,7 @@ or Nintendo. Use it with media you have the right to play.
 for a crash when starting again after an exit, have only run in desktop tests so
 far. See [Check on hardware](#check-on-hardware).
 
-- Home with a Top 10 and genre rows, Movies, Series, Genres, search with suggestions
+- Home with a Top 10 and genre rows, Movies, Series, Genres, search
 - H.264 and HEVC decoded in hardware; 1080p docked, 720p in the hand
 - "Continue watching" and "My list" on Home; resumes a few seconds before where you stopped
 - Plays the next episode by itself, and lists the episodes on top of the film
@@ -89,7 +89,7 @@ next start.
 | A | Open / play | Pause |
 | B | Back | Stop (or cancel opening) |
 | ↑ ↓ | Move; ↑ from the top row reaches the tabs | ↓ lists the episodes of a series; ↑ hides the controls |
-| X | More: details, My list, reload. On Play or an episode begun earlier: start over | Options: audio, subtitles, subtitle size, quality |
+| X | More: details, My list, reload. On Play or an episode begun earlier: start over | Options: audio, subtitles, subtitle size, loudness, quality |
 | Y | Search | Next episode, while the last one's end plays |
 | ← → | Move; hold to go on | Seek 10 s; hold to go on |
 | L R | Change tab, or season | Seek 60 s; hold to go on |
@@ -98,10 +98,8 @@ next start.
 
 With the `backend` API the catalog has four tabs: Home, Movies, Series and
 Genres. Lists load further pages as you scroll, and Home adds shelves for the
-eight largest genres. Y opens a search screen that suggests titles while you
-type: X deletes a letter, Y opens the system keyboard, and "Show all" lists every
-match. On a server without `api/genres` or `api/search/suggest`, genres have no
-pictures or shelves, and suggestions come from the ordinary search.
+eight largest genres. Y opens the system keyboard, and then shows every match. On
+a server without `api/genres`, genres have no pictures or shelves.
 
 The `personal` API has only Home
 and search, and shows titles on plain tiles. The start animation stays until the
@@ -140,7 +138,8 @@ and is kept in `settings.json`. In the hand 1080p is greyed out.
 ### Settings
 
 Press − outside a film to set the audio language, whether films start with
-subtitles and in which language, the subtitle size, the quality on the TV,
+subtitles and in which language, the subtitle size, how much louder films sound
+in the hand (8 dB by default, with the peaks held back), the quality on the TV,
 whether the next episode follows, subtitles after going back, and automatic
 updates, or to look for an update now. The page saves when you leave it,
 in `/switch/nxflix/settings.json`. Languages and `autoUpdate` come from
@@ -186,7 +185,6 @@ GET api/home?q=TEXT&genre=NAME&type=movie|tv&page=N    all optional
                       {"list":[ITEM],"more":true|false}
 GET api/home/genre?genre=NAME    {"items":[ITEM]} (first 24)
 GET api/genres        {"genres":[{"name","count","image"}],"locale"}
-GET api/search/suggest?q=TEXT    {"list":[{"slug","title","poster","mediaType","year"}]}
 GET api/title/SLUG    {"movie":ITEM,"episodes":[EPISODE],"related":[ITEM]}
 GET api/watch/SLUG    {"movie":ITEM,"sources":[{"url"}],"episodes":[EPISODE]}
 ITEM                  {"slug","title","overview","mediaType":"movie"|"tv","year"}
@@ -210,7 +208,7 @@ EPISODE               {"season","episode","sources":[{"kind","url","label"}]}
   `http://` or `https://` one, on any host; other hosts are not sent `apiKey`,
   and redirects are not followed. Three at a time are fetched, and none during playback.
 - `poster`, `genres` and `country` may also be keyed by language.
-- `runtime` is in minutes. The app plays the first entry in `sources`.
+- `runtime` is in minutes. The app plays the first entry in `sources` that works.
 - Subtitles come from the master playlist's `SUBTITLES` renditions. Each must
   list exactly one file. It is fetched when the subtitle is chosen; one that
   cannot be loaded leaves a line in `log.txt`.
@@ -218,6 +216,10 @@ EPISODE               {"season","episode","sources":[{"kind","url","label"}]}
   `IEND`). mpv reads the stream through a proxy on the console's loopback
   address, which unwraps segments and refuses any other server, segment URLs
   included.
+- A server may answer 200 with a picture in place of a segment, when it does not
+  allow the title to be played: a WebP file, or a PNG without a segment. The app
+  then goes on to the next entry in `sources`, each at most once, and says so when
+  none is left. It does not ask for that segment again.
 - A request gives up after 8 s without a connection or 10 s of silence. API calls
   and playlists are tried up to three times when the connection fails or the
   server answers 500, 502, 503 or 504. Home then tries again every 10 s, and a
@@ -381,7 +383,7 @@ libnx has no `pthread_detach()`, so `src/platform/thread_detach.cpp` supplies it
 Without it, the stacks of mpv's detached threads stay locked in the Homebrew
 Menu's process, and the next app started there can crash.
 
-- [ ] The system keyboard (Y twice) opens and closes
+- [ ] The system keyboard (Y) opens and closes, and the results appear
 - [ ] Start animation, posters and backdrops; scroll fast through all tabs
 - [ ] Posters still right after playing a title, and after docking and undocking
 - [ ] Starts, shows text, and exits cleanly to the Homebrew Menu. An exit that takes
@@ -390,14 +392,15 @@ Menu's process, and the next app started there can crash.
 - [ ] Exit with + and start again, several times, with and without playing a title
 - [ ] A title with dozens of audio tracks and subtitles
 - [ ] Audio plays and stays in sync
-- [ ] Vietnamese subtitles render
+- [ ] Vietnamese subtitles render in Nunito Sans
+- [ ] "Louder" in the hand: speech is louder, and loud scenes do not crackle
+- [ ] A title the server refuses shows an error, and the next title plays
 - [ ] Update from one release to the next: restart, notes, `nxflix.nro.bak`
 - [ ] An episode runs into the next, and the screen stays on between them
 - [ ] ↓ during an episode: pictures appear, and the film goes on without a stutter
 - [ ] Seek, track menu, stop, and starting another title
 - [ ] Dock and undock while playing and while paused: the overlay shows the new height
 - [ ] Sleep and wake; HOME → Close; Wi-Fi loss during playback
-- [ ] On-screen keyboard for search
 - [ ] HTTPS, if you use it
 - [ ] `backend` API: opens, seeks, and still plays after sleep and wake
 

@@ -244,7 +244,7 @@ void App::drawTopBar() {
         x += key(x, 40, "L", 0.55f) + 14;
         static const char *const names[] = {"Home", "Movies", "Series", "Genres"};
         for (int i = 0; i < 4; ++i) {
-            const bool shown = int(tab_) == i && !resultsOpen_ && !searchOpen_;
+            const bool shown = int(tab_) == i && !resultsOpen_;
             const float w = textWidth(Font::Body, names[i]);
             if (shown && barFocused_) rect(x, 24, w + 28, 32, color::white, 16);
             else if (shown) rect(x, 24, w + 28, 32, fade(color::white, 0.16f), 16);
@@ -266,7 +266,6 @@ void App::drawBrowsing() {
     background();
     if (settingsOpen_) return drawSettings();
     if (auto *shown = grid()) drawGrid(*shown);
-    else if (searchOpen_) drawSearch();
     else if (tab_ == Tab::Genres) drawGenres();
     else drawHome();
     drawTopBar();
@@ -418,42 +417,6 @@ void App::drawSettings() {
     if (now.change) hints({{"\xE2\x86\x90 \xE2\x86\x92", "Change"}, {"B", "Back"}});
     else if (now.press) hints({{"A", "Check"}, {"B", "Back"}});
     else hints({{"B", "Back"}});
-}
-
-void App::drawSearch() {
-    constexpr float cell = 62, line = 52, keyHeight = 46, left = 500, step = 148;
-    text(Font::Title, margin, 84, color::white, "Search");
-    rect(margin, 124, 6 * cell - 6, 50, color::panel, 8);
-    const float caret = searchText_.empty() ? 0 : textWidth(Font::Title, searchText_);
-    clip(margin + 14, 124, 6 * cell - 34, 50);
-    const float start = margin + 16 - std::max(0.0f, caret - (6 * cell - 44)); // the end stays in view
-    if (searchText_.empty()) text(Font::Body, start + 8, middle(Font::Body, 149), color::dim, "Title, accents not needed");
-    else text(Font::Title, start, middle(Font::Title, 149), color::white, searchText_);
-    if (std::fmod(now_ - searchChanged_, 1.0) < 0.6) rect(start + caret + 2, 136, 2, 26, color::coral);
-    unclip();
-    for (int i = 0; i < letters + 3; ++i) {
-        const bool letter = i < letters;
-        const float x = margin + (letter ? float(i % 6) * cell : float(i - letters) * 2 * cell),
-                    y = 188 + float(letter ? i / 6 : letters / 6) * line, w = (letter ? cell : 2 * cell) - 6;
-        const bool chosen = i == searchKey_ && !onSuggestions_;
-        rect(x, y, w, keyHeight, chosen ? color::white : color::panel, 8);
-        static const char *const names[] = {"Space", "Delete", "Show all"};
-        const auto name = letter ? std::string(1, char(std::toupper(letterOf(i)))) : names[i - letters];
-        const auto font = letter ? Font::Title : Font::Body;
-        centered(font, x + w / 2, middle(font, y + keyHeight / 2), chosen ? color::background : color::text, name);
-    }
-
-    const float middleX = left + (width - margin - left) / 2;
-    if (!suggestError_.empty()) paragraph(Font::Body, left, 300, width - margin - left, 4, color::bad, suggestError_, true);
-    else if (searchText_.size() < 2) centered(Font::Body, middleX, 340, color::dim, "Type at least two letters.");
-    else if (suggestions_.empty() && (suggestJob_.running() || suggestedFor_ != searchText_)) spinner(middleX, 350, 22, now_);
-    else if (suggestions_.empty()) centered(Font::Title, middleX, 335, color::dim, "Nothing found.");
-    for (int pass = 0; pass < 2; ++pass)
-        for (size_t i = 0; i < suggestions_.size() && i < 10; ++i) {
-            const bool chosen = onSuggestions_ && int(i) == suggestionFocus_;
-            if (chosen == (pass == 1)) drawCard(suggestions_[i], left + float(i % 5) * step, 124 + float(i / 5) * 266, 132, chosen);
-        }
-    hints({{"A", onSuggestions_ ? "Open" : "Type"}, {"X", "Delete"}, {"Y", "Keyboard"}, {"B", "Close"}});
 }
 
 // What X offers for the title in focus.

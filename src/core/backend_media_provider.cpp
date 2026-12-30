@@ -214,17 +214,6 @@ std::vector<MediaSummary> BackendMediaProvider::genreTitles(const std::string &g
         list(parseObject(server_.fetch(server_.api("api/home/genre?genre=" + percentEncode(genre)), cancel)), "items"));
 }
 
-std::vector<MediaSummary> BackendMediaProvider::suggest(const std::string &text, const CancelFlag &cancel) {
-    try {
-        return summariesFrom(
-            list(parseObject(server_.fetch(server_.api("api/search/suggest?q=" + percentEncode(text)), cancel)), "list"));
-    } catch (const StatusError &) { // an older server
-        auto found = search(text, cancel);
-        if (found.size() > 10) found.resize(10);
-        return found;
-    }
-}
-
 std::vector<MediaSummary> BackendMediaProvider::search(const std::string &query, const CancelFlag &cancel) {
     CatalogQuery wanted;
     wanted.text = query;
@@ -263,7 +252,7 @@ MediaDetails BackendMediaProvider::getTitle(const std::string &id, const CancelF
 
 PlaybackSource BackendMediaProvider::getPlayback(const std::string &id, const std::string &episodeId,
                                                  int maxHeight, const CancelFlag &cancel,
-                                                 const AudioTrackInfo &audio) {
+                                                 const AudioTrackInfo &audio, int firstSource) {
     const auto json = parseObject(server_.fetch(server_.api("api/watch/" + percentEncode(id)), cancel));
     PlaybackSource out;
     out.title = summaryFrom(movieOf(json)).title;
@@ -284,16 +273,23 @@ PlaybackSource BackendMediaProvider::getPlayback(const std::string &id, const st
 
     // Sources are alternatives, best first.
     std::string firstError;
-    for (const auto &source : *sources) {
+    bool refused = false;
+    for (size_t i = size_t(firstSource); i < sources->size(); ++i) {
+        const auto &source = (*sources)[i];
+        out.number = int(i);
         try {
             openStream(server_.mediaUrl(server_.config().server, text(source, "url", true)), maxHeight, audio, cancel, out);
             return out;
+        } catch (const RefusedError &) {
+            std::fprintf(stderr, "source %zu refused\n", i);
+            refused = true;
         } catch (const ProviderError &e) {
             if (cancel) throw;
             std::fprintf(stderr, "source skipped: %s\n", e.what());
             if (firstError.empty()) firstError = e.what();
         }
     }
+    if (refused || firstError.empty()) throw RefusedError();
     throw ProviderError(firstError);
 }
 
@@ -378,8 +374,10 @@ void BackendMediaProvider::openStream(const Url &stream, int maxHeight, const Au
     }
     const auto opening = server_.fetchAll(small, cancel);
     if (cancel) throw ProviderError("Cancelled.");
-    for (size_t i = 0; i < small.size(); ++i)
+    for (size_t i = 0; i < small.size(); ++i) {
+        if (isPicture(opening[i].body)) throw RefusedError();
         if (!opening[i].body.empty()) request.files[small[i].path] = opening[i].body;
+    }
 
     out.maxBandwidth = variant ? variant->bandwidth : 0;
     out.height = variant ? variant->height : 0;

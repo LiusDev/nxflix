@@ -168,6 +168,8 @@ std::string askSearchText() {
     if (R_FAILED(swkbdCreate(&keyboard, 0))) return {};
     swkbdConfigMakePresetDefault(&keyboard);
     swkbdConfigSetHeaderText(&keyboard, "Search titles");
+    swkbdConfigSetGuideText(&keyboard, "Title, accents not needed");
+    swkbdConfigSetStringLenMin(&keyboard, 2); // servers ignore less
     swkbdConfigSetStringLenMax(&keyboard, 64);
     char text[64 * 4 + 1] = {};
     const Result rc = swkbdShow(&keyboard, text, sizeof text);
@@ -278,6 +280,7 @@ bool runApp(pp::Renderer &renderer, pp::Config config, bool fullMemory, ExitGuar
                      [&](const pp::History &history) {
                          writer.write(history);
                      }};
+        hooks.refused = [&] { return proxy && proxy->refused(); };
         hooks.saveList = [&](const pp::MyList &list) { writer.write(list); };
         addUpdates(hooks, github, appPath);
         pp::App app(*provider, player, std::move(hooks),

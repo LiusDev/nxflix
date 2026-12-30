@@ -79,7 +79,10 @@ int main() {
     std::remove(path.c_str());
     CHECK(loadSettings(path).subtitlePercent == 100);
     CHECK(loadSettings(path).dockedHeight == 1080);
-    CHECK(saveSettings(path, {125, 720}) && loadSettings(path).dockedHeight == 720);
+    CHECK(saveSettings(path, {125, 0, 720}) && loadSettings(path).dockedHeight == 720);
+    Settings loud;
+    loud.boost = 14;
+    CHECK(Settings{}.boost == 8 && saveSettings(path, loud) && loadSettings(path).boost == 14);
     CHECK(saveSettings(path, {125}) && loadSettings(path).subtitlePercent == 125);
     for (const char *damaged : {"", "{", "[]", "{\"subtitlePercent\": 9999}", "{\"subtitlePercent\": \"a\", \"dockedHeight\": \"720\"}"}) {
         std::FILE *file = std::fopen(path.c_str(), "wb");

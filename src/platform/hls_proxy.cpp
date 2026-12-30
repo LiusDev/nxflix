@@ -15,6 +15,7 @@
 #include <cstring>
 #include <optional>
 #include <stdexcept>
+#include <utility>
 
 #include "../core/hls.hpp"
 #include "../core/segment.hpp"
@@ -209,9 +210,16 @@ std::string HlsProxy::route(const StreamRequest &request) {
         // one is ready, so its segments must still be converted.
         if (request.url.path != current_.url.path) inits_.clear();
         current_ = request;
+        ++routed_;
+        denied_ = refused_ = false;
     }
     if (request.subtitle) return "http://127.0.0.1:" + std::to_string(port_) + subtitlePrefix + request.url.path;
     return local(request.url);
+}
+
+bool HlsProxy::refused() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return std::exchange(refused_, false);
 }
 
 std::string HlsProxy::local(const Url &url) const {
@@ -286,6 +294,7 @@ std::string HlsProxy::convertPlaylist(const Url &base, const std::string &text) 
                 if (const auto it = current_.files.find(url.path); it != current_.files.end()) body = it->second;
             }
             if (body.empty()) body = server_.fetch(url, stop_);
+            if (isPicture(body)) throw RefusedError();
             init = std::make_shared<const Mp4Init>(parseMp4Init(unwrapSegment(std::move(body))));
             if (init->empty()) {
                 std::fprintf(stderr, "proxy: %s: not converted, so seeking may fail\n", base.path.c_str());
@@ -320,6 +329,7 @@ std::shared_ptr<const Mp4Init> HlsProxy::initOf(const Url &segment) {
 
 // What relay() would send for this file.
 std::string HlsProxy::wholeFile(const Url &url, std::string body) {
+    if (isPicture(body)) throw RefusedError();
     body = unwrapSegment(std::move(body));
     const auto init = initOf(url);
     if (!init) return body;
@@ -334,10 +344,11 @@ std::string HlsProxy::wholeFile(const Url &url, std::string body) {
 }
 
 // Passes a media file to mpv as it arrives, without its PNG wrapping and with
-// fMP4 converted. If the file turns out to be a playlist, it sends nothing.
+// fMP4 converted. If the file turns out to be a playlist, it sends nothing. A
+// picture without a segment is a refusal: it is not passed on, nor asked for again.
 HlsProxy::Relay HlsProxy::relay(int fd, const Url &url, std::string &playlist) {
     Outbox out(fd);
-    bool started = false, clientGone = false;
+    bool started = false, clientGone = false, refused = false;
     size_t delivered = 0; // of the unwrapped file
     std::string malformed; // set when the segment could not be converted
     const auto init = initOf(url);
@@ -374,7 +385,8 @@ HlsProxy::Relay HlsProxy::relay(int fd, const Url &url, std::string &playlist) {
             server_.stream(url, stop_, [&](const char *data, size_t size) {
                 if (media) return unwrapper.feed(data, size, send);
                 beginning.append(data, size);
-                if (beginning.size() < 10 || isPlaylist(beginning)) return beginning.size() <= maxPlaylist;
+                if (beginning.size() < 12 || isPlaylist(beginning)) return beginning.size() <= maxPlaylist;
+                if ((refused = isWebp(beginning))) return false;
                 media = true;
                 return unwrapper.feed(beginning.data(), beginning.size(), send);
             });
@@ -384,6 +396,7 @@ HlsProxy::Relay HlsProxy::relay(int fd, const Url &url, std::string &playlist) {
             }
             if (!media) unwrapper.feed(beginning.data(), beginning.size(), send);
             unwrapper.finish(send);
+            if ((refused = unwrapper.picture())) throw RefusedError();
             if (convert && malformed.empty()) convert->finish();
             if (!malformed.empty()) throw ProviderError(malformed);
             if (!started)
@@ -393,6 +406,10 @@ HlsProxy::Relay HlsProxy::relay(int fd, const Url &url, std::string &playlist) {
             return out.drain(stop_) ? Relay::Sent : Relay::CutShort;
         } catch (const ProviderError &e) {
             if (stop_ || clientGone) return Relay::CutShort; // mpv seeked or closed the file
+            if (refused) {
+                if (!started) throw RefusedError();
+                return Relay::Refused;
+            }
             std::fprintf(stderr, "proxy: %s: %s\n", url.path.c_str(), malformed.empty() ? e.what() : malformed.c_str());
             const bool retry = attempt < 3 && malformed.empty() && !dynamic_cast<const StatusError *>(&e);
             if (retry) continue;
@@ -431,8 +448,23 @@ bool HlsProxy::serve(int fd) {
     if ((!head && request.compare(0, 4, "GET ") != 0) || url.path.empty() || url.path[0] != '/') {
         status = "400 Bad Request";
     } else {
-        try {
-            if (url.path.rfind(subtitlePrefix, 0) == 0) {
+        const bool subtitle = url.path.rfind(subtitlePrefix, 0) == 0;
+        int stream;
+        bool denied;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            stream = routed_;
+            denied = denied_ && !subtitle;
+        }
+        // Before mpv hears of it, so that its own error always comes second.
+        const auto refuse = [&] {
+            std::fprintf(stderr, "proxy: %s: refused by the server\n", url.path.c_str());
+            std::lock_guard<std::mutex> lock(mutex_);
+            if (!subtitle && stream == routed_) denied_ = refused_ = true;
+        };
+        if (denied) status = "403 Forbidden"; // FFmpeg tries again, and goes on to the next segment
+        else try {
+            if (subtitle) {
                 url.path.erase(0, sizeof subtitlePrefix - 1);
                 const auto playlist = parseHls(server_.fetch(url, stop_));
                 if (!playlist.valid || playlist.uris.size() != 1)
@@ -448,16 +480,22 @@ bool HlsProxy::serve(int fd) {
             } else {
                 if (head || first > 0 || last != SIZE_MAX)
                     body = wholeFile(url, server_.fetch(url, stop_));
-                else if (const auto result = relay(fd, url, body); result != Relay::IsPlaylist)
+                else if (const auto result = relay(fd, url, body); result != Relay::IsPlaylist) {
+                    if (result == Relay::Refused) refuse();
                     return result == Relay::Sent;
+                }
             }
             if (isPlaylist(body)) body = rewritePlaylist(url, convertPlaylist(url, body));
+        } catch (const RefusedError &) {
+            refuse();
+            status = "403 Forbidden";
         } catch (const ProviderError &e) {
             std::fprintf(stderr, "proxy: %s: %s\n", url.path.c_str(), e.what());
             status = "502 Bad Gateway";
         }
     }
 
+    if (status[0] != '2') first = 0; // the range is of a file there is none of
     size_t size = body.size();
     if (status[0] == '2' && ranged) {
         if (first < body.size()) {

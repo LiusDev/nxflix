@@ -31,6 +31,9 @@ public:
     // The local address for a stream, whose URL must be on the server. One with
     // files replaces the stream before it.
     std::string route(const StreamRequest &request);
+    // Whether the server has answered with a picture in place of a segment of
+    // the last stream routed with files. Asking clears it.
+    bool refused();
     int accepted() const { return accepted_; } // connections so far
 
 private:
@@ -42,7 +45,7 @@ private:
     int listenOn(int port);
     void acceptLoop(int listener);
     bool serve(int fd);
-    enum class Relay { Sent, CutShort, IsPlaylist };
+    enum class Relay { Sent, CutShort, IsPlaylist, Refused };
     Relay relay(int fd, const Url &url, std::string &playlist);
     std::string rewritePlaylist(const Url &base, const std::string &text);
     std::string convertPlaylist(const Url &base, const std::string &text);
@@ -55,7 +58,10 @@ private:
     std::atomic_int accepted_{0};
     CancelFlag stop_{false};
     std::mutex mutex_;
-    // Both guarded by mutex_:
+    // All guarded by mutex_:
+    int routed_ = 0; // streams routed with files so far
+    bool denied_ = false;  // the server refuses the last of them: it is not asked again
+    bool refused_ = false; // the same, until refused() has told
     StreamRequest current_; // the last stream routed with files
     std::map<std::string, std::shared_ptr<const Mp4Init>> inits_; // of its fMP4 segments, by path
     std::list<Connection> connections_; // accept thread only, then the destructor

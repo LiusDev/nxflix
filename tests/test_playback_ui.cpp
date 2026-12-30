@@ -26,10 +26,11 @@ int main(int argc, char **argv) {
     HlsProxy proxy(config, http);
     struct Counting : BackendMediaProvider {
         using BackendMediaProvider::BackendMediaProvider;
-        std::atomic_int resolved{0};
+        std::atomic_int resolved{0}, asked{0};
         PlaybackSource getPlayback(const std::string &id, const std::string &episode, int height, const CancelFlag &cancel,
-                                   const AudioTrackInfo &audio) override {
-            auto out = BackendMediaProvider::getPlayback(id, episode, height, cancel, audio);
+                                   const AudioTrackInfo &audio, int first) override {
+            ++asked;
+            auto out = BackendMediaProvider::getPlayback(id, episode, height, cancel, audio, first);
             ++resolved;
             return out;
         }
@@ -51,7 +52,7 @@ int main(int argc, char **argv) {
     History kept;
     App app(provider, player, App::Hooks{[] { return ""; }, [&] { return screen; },
                                          [&](const Settings &s) { saved = s.subtitlePercent; docked = s.dockedHeight; },
-                                         [&](const History &h) { kept = h; }}, Settings{125});
+                                         [&](const History &h) { kept = h; }, {}, {}, {}, {}, {}, {}, [&] { return proxy.refused(); }}, Settings{125});
     const auto &status = player.status();
 
     auto frame = [&](unsigned pressed = 0, unsigned held = 0) {
@@ -106,6 +107,14 @@ int main(int argc, char **argv) {
     CHECK(provider.resolved == 1);
     show("opened");
     CHECK(status.height == 180 && scale() == 1.25);
+    // Louder in the hand only, and the filter is one mpv accepts
+    auto filter = [&] {
+        char *text = mpv_get_property_string(player.handle(), "af");
+        const std::string out = text ? text : "";
+        mpv_free(text);
+        return out;
+    };
+    CHECK(filter().find("volume=8dB") != std::string::npos && status.audio.size() == 2);
 
     // Three quick taps make one seek of 30 seconds
     for (int i = 0; i < 3; ++i) press(ButtonRight);
@@ -243,7 +252,7 @@ int main(int argc, char **argv) {
     press(ButtonRight); // and to English
     press(ButtonDown);
     pressA(); // subtitles off
-    for (int i = 0; i < 3; ++i) press(ButtonDown);
+    for (int i = 0; i < 4; ++i) press(ButtonDown);
     docked = 0;
     pressA(); // quality on the TV
     CHECK(docked == 0); // saved on leaving
@@ -272,6 +281,52 @@ int main(int argc, char **argv) {
     until([] { return false; }, 0.5);
     pressA();
     CHECK(until([&] { return app.playback() == State::Playing && selected(status.subtitles) == 60 && status.subtitles[60].id > 0; }));
+    press(ButtonB);
+
+    // A server that refuses in the middle of the film: on to the third source,
+    // since the second refuses too, from the same place
+    press(ButtonB);
+    press(ButtonDown);
+    for (int i = 0; i < 4; ++i) press(ButtonLeft);
+    for (int i = 0; i < 3; ++i) press(ButtonRight);
+    pressA();
+    until([] { return false; }, 0.5);
+    int asked = provider.resolved;
+    pressA();
+    CHECK(until([&] { return app.playback() == State::Playing && status.position > 0.2 && status.duration > 70 && provider.resolved >= asked + 2; }, 20));
+    CHECK(until([&] { return status.position > 2; }));
+    CHECK(app.playback() == State::Playing && provider.resolved == asked + 2);
+    show("third source");
+    press(ButtonB);
+    CHECK(app.playback() == State::Idle);
+    // No source left: an error within seconds, which stays, and B leaves it
+    press(ButtonB);
+    press(ButtonRight);
+    pressA();
+    until([] { return false; }, 0.5);
+    asked = provider.resolved;
+    pressA();
+    CHECK(until([&] { return app.playback() == State::Failed; }, 5));
+    CHECK(provider.resolved == asked + 1);
+    CHECK(!until([&] { return app.playback() != State::Failed; }, 1));
+    press(ButtonB);
+    CHECK(app.playback() == State::Idle);
+    // Refused before Play was pressed: the error comes at once, without asking again
+    press(ButtonB);
+    press(ButtonRight);
+    pressA();
+    until([] { return false; }, 1);
+    const int askedBefore = provider.asked;
+    frame(ButtonA);
+    CHECK(app.playback() == State::Failed && provider.asked == askedBefore);
+    press(ButtonB);
+    // And the next film plays
+    press(ButtonB);
+    for (int i = 0; i < 5; ++i) press(ButtonLeft);
+    pressA();
+    until([] { return false; }, 0.5);
+    pressA();
+    CHECK(until([&] { return app.playback() == State::Playing && status.position > 0.2; }));
     press(ButtonB);
     return report("playback_ui");
 }

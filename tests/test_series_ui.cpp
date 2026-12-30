@@ -27,8 +27,8 @@ int main(int argc, char **argv) {
         using BackendMediaProvider::BackendMediaProvider;
         std::string last; // read only while nothing is being resolved
         PlaybackSource getPlayback(const std::string &id, const std::string &episode, int height, const CancelFlag &cancel,
-                                   const AudioTrackInfo &audio) override {
-            auto out = BackendMediaProvider::getPlayback(id, episode, height, cancel, audio);
+                                   const AudioTrackInfo &audio, int first) override {
+            auto out = BackendMediaProvider::getPlayback(id, episode, height, cancel, audio, first);
             last = id + episode;
             return out;
         }

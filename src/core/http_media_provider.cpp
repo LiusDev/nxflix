@@ -74,7 +74,7 @@ MediaDetails HttpMediaProvider::getTitle(const std::string &id, const CancelFlag
 }
 
 PlaybackSource HttpMediaProvider::getPlayback(const std::string &id, const std::string &episodeId,
-                                              int maxHeight, const CancelFlag &cancel, const AudioTrackInfo &) {
+                                              int maxHeight, const CancelFlag &cancel, const AudioTrackInfo &, int) {
     auto path = "api/titles/" + percentEncode(id) + "/playback";
     if (!episodeId.empty()) path += "?episode=" + percentEncode(episodeId);
     const auto json = parseObject(server_.fetch(server_.api(path), cancel));

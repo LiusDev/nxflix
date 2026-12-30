@@ -51,6 +51,8 @@ public:
         std::function<void()> newsSeen = {};
         std::string version = {};
         std::function<void(const MyList &)> saveList = {};
+        // Whether the server has refused the stream being played; asking clears it.
+        std::function<bool()> refused = {};
     };
 
     // Without `images`, titles are shown on plain tiles.
@@ -116,8 +118,7 @@ private:
     static bool canPlay(const Details &details) {
         return details.media.summary.type != MediaType::Series || !details.media.episodes.empty();
     }
-    bool searchButton(); // false = cancelled at the system keyboard
-    bool search();       // likewise; shows all results
+    bool search(); // false = cancelled at the system keyboard
     void showResults(const std::string &query);
     void openTitle(const MediaSummary &title);
     void loadDetails();
@@ -125,6 +126,8 @@ private:
     void preload();
     void prefetchLists();
     void startSource(PlaybackSource source);
+    void load(const PlaybackSource &source);
+    void nextSource();
     const History::Place *placeOf(const std::string &episodeId) const; // in the title on screen
     void trackPlace();
     void savePlace();
@@ -135,7 +138,6 @@ private:
     std::string episodeToPlay(const Details &details) const;
 
     void updateBrowsing(unsigned pressed);
-    void updateSearch(unsigned pressed);
     void updateSettings(unsigned pressed);
     void closeSettings();
     void updateDetails(unsigned pressed);
@@ -192,7 +194,6 @@ private:
     void drawHome();
     void drawGrid(Grid &grid);
     void drawGenres();
-    void drawSearch();
     void drawSettings();
     void drawEpisodes(Details &details, const Episodes &episodes, float &y, bool focused);
     void drawDetails();
@@ -237,14 +238,6 @@ private:
     std::vector<Genre> genres_;
     std::vector<std::string> shelfGenres_; // still to be added to Home, next one last
 
-    // The search screen: letters on the left, a few titles on the right.
-    static constexpr int letters = 36; // three wide keys follow: space, delete, show all
-    static char letterOf(int key) { return char(key < 26 ? 'a' + key : '0' + key - 26); }
-    bool searchOpen_ = false, onSuggestions_ = false;
-    std::string searchText_, suggestedFor_, suggestError_;
-    int searchKey_ = 0, suggestionFocus_ = 0;
-    double searchChanged_ = 0;
-    std::vector<MediaSummary> suggestions_;
     int genreFocus_ = 0;
     float genreScroll_ = 0;
     std::deque<Details> opened_; // the last one is on screen
@@ -305,6 +298,8 @@ private:
     // Docking changes the tallest variant worth playing.
     int playHeight_ = 0;
     double heightChanged_ = -1;
+    bool refused_ = false;   // one of the title's sources, since Play was pressed
+    int boost_ = 0;          // dB, as set in the player
     bool switching_ = false; // playJob_ looks for another quality or audio; playback goes on
     AudioTrackInfo audioChoice_; // from PlaybackSource::audio; empty = by language
     double optionsHeld_ = 0;     // when a held direction moves the menu's focus again
@@ -314,7 +309,7 @@ private:
     int ticket_ = 0;
     AsyncJob<HomePage> homeJob_;
     AsyncJob<std::vector<Genre>> genresJob_;
-    AsyncJob<std::vector<MediaSummary>> genreShelfJob_, suggestJob_;
+    AsyncJob<std::vector<MediaSummary>> genreShelfJob_;
     AsyncJob<MediaDetails> detailsJob_, refreshJob_;
     AsyncJob<PlaybackSource> playJob_;
     // What Play would start, resolved while the title's page is open. It uses
@@ -323,7 +318,7 @@ private:
         std::string title, episode;
         int height = 0;
         double since = 0; // when it was pointed at, later when it was resolved
-        bool started = false, failed = false;
+        bool started = false, failed = false, refused = false;
         std::optional<PlaybackSource> source;
     } preload_;
     AsyncJob<std::optional<Release>> updateJob_;

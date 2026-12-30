@@ -57,6 +57,7 @@ public:
     void togglePause();
     void seekTo(double seconds);
     void setSubtitlePercent(int percent);
+    void setBoost(int decibels); // makes the sound louder, without clipping its peaks
     // For the titles loaded from now on.
     void setLanguages(const std::string &audio, const std::string &subtitles, bool showSubtitles);
     void selectAudio(int id); // 0 = by language

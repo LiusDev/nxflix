@@ -95,6 +95,31 @@ def generate(root):
         {"movie": {"slug": "many", "title": "Many", "mediaType": "movie"}, "sources": [{"url": "/api/hls/many/master.m3u8"}]}))
     for path in ("/api/watch/many", "/api/title/many"):
         add(path, "watch_many.json", "application/json")
+    # A server that refuses: the first source's second segment, or every segment, is a picture
+    (root / "no.webp").write_bytes(b"RIFF\x40\0\0\0WEBPVP8X" + bytes(56))
+    add("/no.webp", "no.webp", "image/webp")
+    video = (root / "t0.m3u8").read_text().split("\n")
+    segments = [index for index, line in enumerate(video) if line and not line.startswith("#")]
+    for name, refused in (("late", segments[1:]), ("never", segments)):
+        lines = ["/no.webp" if index in refused else line for index, line in enumerate(video)]
+        (root / f"{name}.m3u8").write_text("\n".join(lines))
+        add(f"/api/hls/{name}/v.m3u8", f"{name}.m3u8", media_backend_mock.HLS_TYPE)
+        (root / f"{name}-master.m3u8").write_text("\n".join(
+            ["#EXTM3U", *(line.replace('URI="t', 'URI="/api/hls/m/t') for line in master[1:3]),
+             '#EXT-X-STREAM-INF:BANDWIDTH=5000000,RESOLUTION=320x180,AUDIO="aac"', "v.m3u8"]) + "\n")
+        add(f"/api/hls/{name}/master.m3u8", f"{name}-master.m3u8", media_backend_mock.HLS_TYPE)
+    # Refused from the initialization segment on, so already while the app looks ahead
+    (root / "init.m3u8").write_text("\n".join(
+        '#EXT-X-MAP:URI="/no.webp"' if line.startswith("#EXT-X-MAP") else line for line in video))
+    (root / "init-master.m3u8").write_text((root / "never-master.m3u8").read_text())
+    add("/api/hls/init/v.m3u8", "init.m3u8", media_backend_mock.HLS_TYPE)
+    add("/api/hls/init/master.m3u8", "init-master.m3u8", media_backend_mock.HLS_TYPE)
+    for name, sources in (("init", ("init",)), ("late", ("late", "never", "m")), ("never", ("never", "never"))):
+        (root / f"watch_{name}.json").write_text(json.dumps(
+            {"movie": {"slug": name, "title": name, "mediaType": "movie"},
+             "sources": [{"url": f"/api/hls/{source}/master.m3u8"} for source in sources]}))
+        for path in (f"/api/watch/{name}", f"/api/title/{name}"):
+            add(path, f"watch_{name}.json", "application/json")
     # A series of four-second episodes with the tracks in another order each time
     short = root / "short"
     short.mkdir()
@@ -131,7 +156,8 @@ def generate(root):
         add(path, "watch_s.json", "application/json")
     movie = {"slug": "m", "title": "Long", "mediaType": "movie"}
     (root / "watch.json").write_text(json.dumps({"movie": movie, "sources": [{"url": "/api/hls/m/master.m3u8"}]}))
-    (root / "home.json").write_text(json.dumps({"top": [movie, {"slug": "many", "title": "Many", "mediaType": "movie"}, series]}))
+    (root / "home.json").write_text(json.dumps({"top": [movie, {"slug": "many", "title": "Many", "mediaType": "movie"}, series,
+                                                      *({"slug": name, "title": name, "mediaType": "movie"} for name in ("late", "never", "init"))]}))
     for path in ("/api/watch/m", "/api/title/m"):
         add(path, "watch.json", "application/json")
     add("/api/home", "home.json", "application/json")
@@ -156,6 +182,9 @@ with tempfile.TemporaryDirectory() as folder:
     unwanted = [path for path in requests if path.startswith(("/apng/t3/", "/apng/t4/"))]
     if "many" in sys.argv[1]:
         print(f"requests to the server: {sum(requests.values())}")
+    if "playback_ui" in sys.argv[1] and requests["/no.webp"] != 5:  # once for each source that refuses
+        print("FAIL: refused segments were asked for", requests["/no.webp"], "times")
+        code = code or 1
     if unwanted:
         print("FAIL: fetched audio of other variants:", unwanted)
         code = code or 1

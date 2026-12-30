@@ -82,8 +82,7 @@ int main(int argc, char **argv) {
 
     typed = "series"; // search, then the second episode
     press(ButtonB);
-    press(ButtonY); // the search screen, then the system keyboard
-    press(ButtonY);
+    press(ButtonY); // the system keyboard
     settle();
     pressA();
     settle();

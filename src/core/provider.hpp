@@ -18,6 +18,11 @@ struct StatusError : ProviderError {
     using ProviderError::ProviderError;
 };
 
+// The server answers with a picture where the video should be.
+struct RefusedError : ProviderError {
+    RefusedError() : ProviderError("The server did not give permission to play this video.") {}
+};
+
 using CancelFlag = std::atomic_bool;
 
 // Calls block, so run them off the UI thread. They throw ProviderError, and
@@ -37,10 +42,6 @@ public:
     // The rest is optional; empty when the server has no such thing.
     virtual std::vector<Genre> getGenres(const CancelFlag &) { return {}; }
     virtual std::vector<MediaSummary> genreTitles(const std::string &, const CancelFlag &) { return {}; }
-    // A few titles for a search that is still being typed.
-    virtual std::vector<MediaSummary> suggest(const std::string &text, const CancelFlag &cancel) {
-        return search(text, cancel);
-    }
     // The bytes of a poster, backdrop or still.
     virtual std::string getImage(const std::string &, const CancelFlag &) {
         throw ProviderError("This server has no pictures.");
@@ -48,9 +49,10 @@ public:
     virtual MediaDetails getTitle(const std::string &id, const CancelFlag &cancel) = 0;
     // episodeId is empty for movies. maxHeight is the tallest picture wanted.
     // `audio` is one of PlaybackSource::audio, or empty to choose by language.
+    // A title may have several sources; those before `firstSource` are left out.
     virtual PlaybackSource getPlayback(const std::string &id, const std::string &episodeId,
                                        int maxHeight, const CancelFlag &cancel,
-                                       const AudioTrackInfo &audio = {}) = 0;
+                                       const AudioTrackInfo &audio = {}, int firstSource = 0) = 0;
 };
 
 } // namespace pp

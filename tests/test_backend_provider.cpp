@@ -60,6 +60,20 @@ int main() {
     const auto truncated = png + std::string("\xff\xff\xff\xff", 4) + "raWa1234567";
     CHECK(unwrapSegment(truncated) == truncated);
     CHECK(unwrapSegment(png) == png);
+    // A picture in place of a segment, as opposed to a segment or half a file
+    const std::string webp = std::string("RIFF\x40\0\0\0WEBPVP8X", 16) + std::string(56, 0);
+    CHECK(webp.size() == 72 && isPicture(webp) && isPicture(picture));
+    for (const auto &file : {std::string(), media, png, truncated, picture.substr(0, picture.size() - 1), picture + media,
+                             png + chunk("raWa", media) + chunk("IEND", ""), webp.substr(0, 11), std::string("RIFF1234WAVEfmt ")})
+        CHECK(!isPicture(file));
+    for (size_t step : {1, 3, 7}) {
+        SegmentUnwrapper unwrapper;
+        for (size_t at = 0; at < picture.size(); at += step) {
+            CHECK(!unwrapper.picture());
+            unwrapper.feed(picture.data() + at, std::min(step, picture.size() - at), [](const char *, size_t) { return true; });
+        }
+        CHECK(unwrapper.picture());
+    }
     // The same whatever the size of the pieces
     for (const auto &file : {media, png + chunk("IHDR", "x") + chunk("raWa", "ab") + chunk("raWa", media) + chunk("IEND", ""),
                              png + chunk("IHDR", "x") + chunk("IEND", "") + media, std::string("\x89PNx"), png.substr(0, 5)}) {
@@ -166,9 +180,6 @@ int main() {
     http.replies[root + "api/home/genre?genre=A%20%26%20B"] = R"({"items":[)" + movie + "]}";
     CHECK(provider.genreTitles("A & B", go).size() == 1);
     http.replies[root + "api/home?q=ky"] = R"({"list":[)" + movie + "," + series + "]}";
-    CHECK(provider.suggest("ky", go).size() == 2); // a server without suggestions
-    http.replies[root + "api/search/suggest?q=ky"] = R"({"list":[)" + series + "]}";
-    CHECK(provider.suggest("ky", go).size() == 1);
     http.replies[root + "api/title/t"] = R"({"movie":)" + airing + R"(,"episodes":[{"season":1,"episode":1,"title":"One",
         "overview":"Start","still":"/s/1.jpg","score":7.2,"airDate":"2024-01-08"},{"season":1,"episode":2,"still":3,"score":"x","airDate":5}]})";
     const auto t = provider.getTitle("t", go).episodes;
@@ -256,6 +267,20 @@ int main() {
     http.replies[root + "api/watch/two"] = R"({"movie":)" + movie + R"(,"sources":[
         {"url":"/gone.m3u8"},{"url":"http://evil/x.m3u8"},{"url":"/api/hls/t/master.m3u8"}]})";
     CHECK(provider.getPlayback("two", "", 720, go).url == "proxy:/api/hls/t/master.m3u8");
+    // So does a refused one, whether that shows in the init segment or the audio
+    http.replies[root + "api/hls/no/master.m3u8"] =
+        "#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a\",LANGUAGE=\"vie\",URI=\"/api/hls/t/a.m3u8\"\n"
+        "#EXT-X-STREAM-INF:BANDWIDTH=5,RESOLUTION=1280x720\nv.m3u8\n";
+    http.replies[root + "api/hls/no/v.m3u8"] =
+        "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXT-X-MAP:URI=\"/no.mp4\"\n#EXTINF:4,\n/0.m4s\n#EXT-X-ENDLIST\n";
+    http.replies[root + "no.mp4"] = webp;
+    http.replies[root + "api/watch/no"] = R"({"movie":)" + movie + R"(,"sources":[
+        {"url":"/api/hls/no/master.m3u8"},{"url":"/api/hls/t/master.m3u8"}]})";
+    CHECK(provider.getPlayback("no", "", 720, go).number == 1);
+    CHECK(has(errorOf([&] { provider.getPlayback("no", "", 720, go, {}, 2); }), "permission"));
+    http.replies[root + "a1.ts"] = picture;
+    CHECK(has(errorOf([&] { provider.getPlayback("no", "", 720, go); }), "permission"));
+    http.replies[root + "a1.ts"] = "a1.ts";
     // An audio file in byte ranges may be the whole film: not fetched ahead
     http.replies[root + "api/hls/t/a.m3u8"] =
         "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\n#EXT-X-BYTERANGE:9@0\n/a0.ts\n#EXT-X-ENDLIST\n";

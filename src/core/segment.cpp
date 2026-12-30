@@ -10,6 +10,7 @@ bool SegmentUnwrapper::feed(const char *data, size_t size, const ByteSink &out) 
         size_t used = size;
         switch (state_) {
         case State::Rest:
+            end_ = false;
             return out(data, size);
         case State::Ignore:
             return true;
@@ -73,6 +74,18 @@ std::string unwrapSegment(std::string body) {
     unwrapper.feed(body.data(), body.size(), collect);
     unwrapper.finish(collect);
     return media.empty() || !unwrapper.complete() ? body : media;
+}
+
+bool isWebp(const std::string &beginning) {
+    return beginning.size() >= 12 && beginning.compare(0, 4, "RIFF") == 0 && beginning.compare(8, 4, "WEBP") == 0;
+}
+
+bool isPicture(const std::string &body) {
+    if (isWebp(body)) return true;
+    if (body.empty() || body[0] != '\x89') return false;
+    SegmentUnwrapper unwrapper;
+    unwrapper.feed(body.data(), body.size(), [](const char *, size_t) { return true; });
+    return unwrapper.picture();
 }
 
 } // namespace pp

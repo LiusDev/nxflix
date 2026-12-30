@@ -15,7 +15,7 @@ public:
     MediaDetails getTitle(const std::string &id, const CancelFlag &cancel) override;
     PlaybackSource getPlayback(const std::string &id, const std::string &episodeId, int maxHeight,
                                const CancelFlag &cancel,
-                               const AudioTrackInfo &audio = {}) override;
+                               const AudioTrackInfo &audio = {}, int firstSource = 0) override;
 
 private:
     ServerClient server_;

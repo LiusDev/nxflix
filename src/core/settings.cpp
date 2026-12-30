@@ -16,11 +16,14 @@ Settings loadSettings(const std::string &path, const Settings &defaults) {
     std::fclose(file);
     const auto json = nlohmann::json::parse(buffer, buffer + size, nullptr, false);
     if (!json.is_object()) return out;
-    const auto it = json.find("subtitlePercent");
-    if (it != json.end() && it->is_number_integer()) {
-        const auto value = it->get<double>();
-        if (value >= 50 && value <= 200) out.subtitlePercent = int(value);
-    }
+    auto number = [&](const char *key, int least, int most, int &value) {
+        const auto found = json.find(key);
+        if (found == json.end() || !found->is_number_integer()) return;
+        const auto read = found->get<double>();
+        if (read >= least && read <= most) value = int(read);
+    };
+    number("subtitlePercent", 50, 200, out.subtitlePercent);
+    number("boost", 0, 20, out.boost);
     if (const auto height = json.find("dockedHeight"); height != json.end() && *height == 720) out.dockedHeight = 720;
     auto flag = [&](const char *key, bool &value) {
         if (const auto found = json.find(key); found != json.end() && found->is_boolean()) value = found->get<bool>();
@@ -43,6 +46,7 @@ Settings loadSettings(const std::string &path, const Settings &defaults) {
 
 bool saveSettings(const std::string &path, const Settings &settings, const Settings &defaults) {
     nlohmann::json json{{"subtitlePercent", settings.subtitlePercent},
+                        {"boost", settings.boost},
                         {"dockedHeight", settings.dockedHeight},
                         {"subtitles", settings.subtitles},
                         {"autoNext", settings.autoNext},

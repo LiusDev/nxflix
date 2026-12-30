@@ -113,6 +113,7 @@ struct PlaybackSource {
     bool separateAudio = false; // audio has its own streams; one inside the video is a duplicate
     int height = 0; // of the chosen HLS variant; 0 = unknown
     long maxBandwidth = 0; // bits/s of the chosen HLS variant; 0 = let the player choose
+    int number = 0; // among the title's sources, from 0
     ResumePoint resume;
 };
 

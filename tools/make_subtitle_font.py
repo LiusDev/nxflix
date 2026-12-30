@@ -1,9 +1,12 @@
-"""Makes romfs/mpv/subfont.ttf: Noto Sans plus symbols it lacks, such as the
-music notes common in subtitles. The console has no other font to fall back on.
+"""Makes romfs/mpv/subfont.ttf: Nunito Sans Bold, plus what it lacks from two
+other fonts: Greek and rarer letters from Noto Sans, and symbols, such as the
+music notes common in subtitles, from DejaVu Sans. The console has no other font
+to fall back on.
 
-    python3 tools/make_subtitle_font.py NotoSans-Medium.ttf romfs/ui/fallback.ttf romfs/mpv/subfont.ttf
+    python3 tools/make_subtitle_font.py 'NunitoSans[YTLC,opsz,wdth,wght].ttf' 'NotoSans[wdth,wght].ttf' \\
+        romfs/ui/fallback.ttf romfs/mpv/subfont.ttf
 
-The second font (DejaVu Sans) supplies the symbols. Needs fontTools.
+The first two are in https://github.com/google/fonts, under ofl/. Needs fontTools.
 """
 import sys
 
@@ -11,17 +14,30 @@ from fontTools.pens.recordingPen import DecomposingRecordingPen
 from fontTools.pens.transformPen import TransformPen
 from fontTools.pens.ttGlyphPen import TTGlyphPen
 from fontTools.ttLib import TTFont
+from fontTools.varLib import instancer
 
-base, symbols = TTFont(sys.argv[1]), TTFont(sys.argv[2])
-have, extra = base.getBestCmap(), symbols.getBestCmap()
-scale = base["head"].unitsPerEm / symbols["head"].unitsPerEm
-source = symbols.getGlyphSet()
+base = instancer.instantiateVariableFont(TTFont(sys.argv[1]), {"wght": 700, "wdth": 100, "opsz": 12, "YTLC": 500})
+letters = instancer.instantiateVariableFont(TTFont(sys.argv[2]), {"wght": 700, "wdth": 100})
+symbols = TTFont(sys.argv[3])
+
+for number, text in ((1, "Nunito Sans"), (2, "Bold"), (4, "Nunito Sans Bold"), (6, "NunitoSans-Bold"), (16, None), (17, None), (25, None)):
+    base["name"].removeNames(nameID=number)
+    if text:
+        base["name"].setName(text, number, 3, 1, 0x409)
+base["OS/2"].usWeightClass = 700
+base["OS/2"].fsSelection = base["OS/2"].fsSelection & ~0x40 | 0x20
+base["head"].macStyle = 1
+
+have = set(base.getBestCmap())
 order = base.getGlyphOrder()
-for ranges in ((0x2190, 0x21FF), (0x25A0, 0x26FF), (0x2700, 0x27BF)):
-    for code in range(ranges[0], ranges[1] + 1):
-        if code in have or code not in extra:
+for font, ranges in ((letters, ((0x20, 0xFFFF),)), (symbols, ((0x2190, 0x21FF), (0x25A0, 0x26FF), (0x2700, 0x27BF)))):
+    scale = base["head"].unitsPerEm / font["head"].unitsPerEm
+    source, extra = font.getGlyphSet(), font.getBestCmap()
+    for code in sorted(extra):
+        if code in have or not any(first <= code <= last for first, last in ranges):
             continue
-        name = f"symbol{code:04X}"
+        have.add(code)
+        name = f"extra{code:04X}"
         recording = DecomposingRecordingPen(source)
         source[extra[code]].draw(recording)
         pen = TTGlyphPen(None)
@@ -35,4 +51,4 @@ for ranges in ((0x2190, 0x21FF), (0x25A0, 0x26FF), (0x2700, 0x27BF)):
                 table.cmap[code] = name
 base.setGlyphOrder(order)
 base["glyf"].glyphOrder = order
-base.save(sys.argv[3])
+base.save(sys.argv[4])

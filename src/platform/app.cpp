@@ -15,7 +15,7 @@ namespace pp {
 namespace {
 
 using State = PlaybackSession::State;
-constexpr int gridColumns = 7, genreColumns = 4, letterColumns = 6, suggestionColumns = 5;
+constexpr int gridColumns = 7, genreColumns = 4;
 constexpr size_t genreShelves = 8; // on Home
 constexpr double resumeEarlier = 5, savePlaceEvery = 60; // seconds
 constexpr double preloadAfter = 0.3, preloadedFor = 90; // seconds
@@ -32,6 +32,7 @@ std::string trackLabel(const std::string &language, const std::string &title, in
 
 constexpr std::pair<int, const char *> subtitleSizes[] = {
     {75, "Small"}, {100, "Normal"}, {125, "Large"}, {150, "Very large"}};
+constexpr std::pair<int, const char *> boosts[] = {{0, "Off"}, {8, "Medium"}, {14, "High"}}; // dB
 
 // Moves the focus along a row; it stops at the ends.
 void move(int &focus, unsigned pressed, size_t count) {
@@ -135,7 +136,7 @@ void App::updateOwnRows() {
 }
 
 const History::Going *App::goingInFocus() const {
-    if (splash_ || !opened_.empty() || tab_ != Tab::Home || searchOpen_ || resultsOpen_ || settingsOpen_ || barFocused_ ||
+    if (splash_ || !opened_.empty() || tab_ != Tab::Home || resultsOpen_ || settingsOpen_ || barFocused_ ||
         ownRowsStale_ || home_.sections.empty() || home_.sections[size_t(homeRow_)].own != HomeSection::Own::Continue) return nullptr;
     return &going_[size_t(homeShelves_[size_t(homeRow_)].focus)];
 }
@@ -193,7 +194,6 @@ void App::pollGrid(Grid &grid) {
 
 App::Grid *App::grid() {
     if (resultsOpen_) return &results_;
-    if (searchOpen_) return nullptr;
     if (tab_ == Tab::Movies) return &movies_;
     if (tab_ == Tab::Series) return &series_;
     if (tab_ == Tab::Genres && genreOpen_) return &genre_;
@@ -201,22 +201,13 @@ App::Grid *App::grid() {
 }
 
 void App::showTab(Tab tab) {
-    resultsOpen_ = genreOpen_ = searchOpen_ = false;
+    resultsOpen_ = genreOpen_ = false;
     results_.job.cancel();
-    suggestJob_.cancel();
     genre_.job.cancel();
     tab_ = tab;
     auto *shown = grid();
     if (shown && !shown->loaded && !shown->job.running()) loadGrid(*shown, true);
     if (tab == Tab::Home && home_.sections.empty() && !homeJob_.running()) loadHome();
-}
-
-bool App::searchButton() {
-    if (!provider_.hasCatalog() || (searchOpen_ && !resultsOpen_ && opened_.empty())) return search();
-    if (!searchOpen_) onSuggestions_ = false;
-    searchOpen_ = true;
-    resultsOpen_ = barFocused_ = false;
-    return true;
 }
 
 bool App::search() {
@@ -233,54 +224,6 @@ void App::showResults(const std::string &query) {
     resultsOpen_ = true;
     barFocused_ = false;
     loadGrid(results_, true);
-}
-
-void App::updateSearch(unsigned pressed) {
-    const bool enough = searchText_.size() >= 2; // the server ignores less
-    if (pressed & ButtonB) {
-        searchOpen_ = false;
-        suggestJob_.cancel();
-        // The tab below may have been left before it was loaded.
-        if (auto *below = grid(); below && !below->loaded && !below->job.running()) loadGrid(*below, true);
-        return;
-    }
-    const auto before = searchText_;
-    if ((pressed & ButtonX) && !searchText_.empty()) searchText_.pop_back();
-    if (onSuggestions_) {
-        if ((pressed & ButtonLeft) && suggestionFocus_ % suggestionColumns == 0) onSuggestions_ = false;
-        else moveInGrid(suggestionFocus_, pressed, suggestions_.size(), suggestionColumns);
-        if ((pressed & ButtonA) && !suggestions_.empty()) return openTitle(suggestions_[size_t(suggestionFocus_)]);
-    } else {
-        int row = std::min(searchKey_ / letterColumns, letters / letterColumns);
-        int column = row * letterColumns < letters ? searchKey_ % letterColumns : (searchKey_ - letters) * 2;
-        const int width = row * letterColumns < letters ? 1 : 2;
-        if (pressed & ButtonLeft) column = std::max(column - width, 0);
-        if (pressed & ButtonRight) {
-            if (column + width < letterColumns) column += width;
-            else if (!suggestions_.empty()) onSuggestions_ = true;
-        }
-        if (pressed & ButtonUp) row = std::max(row - 1, 0);
-        if (pressed & ButtonDown) row = std::min(row + 1, letters / letterColumns);
-        searchKey_ = row * letterColumns < letters ? row * letterColumns + column : letters + column / 2;
-        if ((pressed & ButtonA) && !onSuggestions_) {
-            if (searchKey_ < letters) searchText_ += searchText_.size() < 40 ? std::string(1, letterOf(searchKey_)) : "";
-            else if (searchKey_ == letters && !searchText_.empty() && searchText_.back() != ' ') searchText_ += ' ';
-            else if (searchKey_ == letters + 1 && !searchText_.empty()) searchText_.pop_back();
-            else if (searchKey_ == letters + 2 && enough) return showResults(searchText_);
-        }
-    }
-    if (searchText_ != before) searchChanged_ = now_;
-    // Ask once the typing pauses.
-    if (searchText_ == suggestedFor_ || now_ - searchChanged_ < 0.25) return;
-    suggestedFor_ = searchText_;
-    suggestError_.clear();
-    if (searchText_.size() < 2) {
-        suggestJob_.cancel();
-        suggestions_.clear();
-        onSuggestions_ = false;
-        return;
-    }
-    suggestJob_.start([this, text = searchText_](const CancelFlag &cancel) { return provider_.suggest(text, cancel); });
 }
 
 void App::openTitle(const MediaSummary &title) {
@@ -391,7 +334,7 @@ void App::play(const std::string &episodeId, bool fromStart) {
     place_ = {episodeId, 0, 0};
     wasPlaying_ = wasPaused_ = controlsHidden_ = false;
     seekTarget_ = heightChanged_ = -1;
-    seekPending_ = switching_ = false;
+    seekPending_ = switching_ = refused_ = false;
     playHeight_ = wantedHeight();
     const auto &title = opened_.back().media.summary.id;
     if (picked_.title != title) picked_ = {title, {}, {}};
@@ -399,8 +342,10 @@ void App::play(const std::string &episodeId, bool fromStart) {
     ticket_ = session_.begin();
     auto ahead = std::exchange(preload_, {});
     if (ahead.started && !ahead.failed && ahead.title == title && ahead.episode == episodeId && ahead.height == playHeight_) {
-        if (!ahead.source) return; // still being resolved; pollJobs() goes on
-        if (now_ - ahead.since < preloadedFor) return startSource(std::move(*ahead.source));
+        const bool fresh = now_ - ahead.since < preloadedFor;
+        if (ahead.refused && fresh) return session_.resolveFailed(ticket_, RefusedError().what());
+        if (!ahead.source && !ahead.refused) return; // still being resolved; pollJobs() goes on
+        if (ahead.source && fresh) return startSource(std::move(*ahead.source));
     }
     playJob_.start([this, id = title, episodeId, height = playHeight_,
                     audio = picked_.audio.value_or(AudioTrackInfo{})](const CancelFlag &cancel) {
@@ -415,7 +360,28 @@ void App::startSource(PlaybackSource source) {
     source.resume.audioLike = picked_.audio;
     source.resume.subtitleLike = picked_.subtitle;
     audioChoice_ = heldAudio(source);
+    load(source);
+}
+
+void App::load(const PlaybackSource &source) {
+    if (hooks_.refused) hooks_.refused(); // said of the stream before
     session_.resolved(ticket_, source);
+}
+
+// The server has refused the stream that plays or opens. Each source gets one
+// chance; after the last one, pollJobs() shows the refusal.
+void App::nextSource() {
+    const int next = session_.source().number + 1;
+    if (session_.state() == State::Playing) resumeAt_ = seekTarget_ >= 0 ? seekTarget_ : player_.status().position;
+    options_ = episodesOpen_ = false;
+    replayUntil_ = softwareHevcSince_ = seekTarget_ = -1;
+    seekPending_ = switching_ = false;
+    refused_ = true;
+    ticket_ = session_.begin(); // what the player still reports is about the old stream
+    playJob_.start([this, id = opened_.back().media.summary.id, episode = place_.episode, height = playHeight_,
+                    audio = audioChoice_, next](const CancelFlag &cancel) {
+        return provider_.getPlayback(id, episode, height, cancel, audio, next);
+    });
 }
 
 // Asking the server for a stream takes several round trips, most of the wait
@@ -490,8 +456,8 @@ void App::followScreenHeight() {
 void App::switchStream() {
     switching_ = true;
     playJob_.start([this, id = opened_.back().media.summary.id, episode = opened_.back().lastEpisode, height = playHeight_,
-                    audio = audioChoice_](const CancelFlag &cancel) {
-        return provider_.getPlayback(id, episode, height, cancel, audio);
+                    audio = audioChoice_, source = session_.source().number](const CancelFlag &cancel) {
+        return provider_.getPlayback(id, episode, height, cancel, audio, source);
     });
 }
 
@@ -590,12 +556,6 @@ void App::pollJobs() {
             shelfGenres_.pop_back();
         }
     }
-    if (auto r = suggestJob_.poll()) {
-        suggestions_ = r->value ? std::move(*r->value) : std::vector<MediaSummary>{};
-        suggestError_ = r->error;
-        suggestionFocus_ = 0;
-        if (suggestions_.empty()) onSuggestions_ = false;
-    }
     for (auto *g : {&movies_, &series_, &genre_, &results_}) pollGrid(*g);
     if (auto r = detailsJob_.poll(); r && !opened_.empty()) {
         auto &details = opened_.back();
@@ -631,6 +591,7 @@ void App::pollJobs() {
         if (preload_.started) { // nobody has pressed Play yet
             preload_.since = now_;
             if (r->value) preload_.source = std::move(*r->value);
+            else if (r->error == RefusedError().what()) preload_.refused = true;
             else preload_.failed = true; // Play asks again, and shows the error
         } else if (std::exchange(switching_, false)) {
             if (session_.state() != State::Playing) return;
@@ -641,7 +602,7 @@ void App::pollJobs() {
             } else if (r->value->height != session_.source().height || !sameTrack(heldAudio(*r->value), held)) {
                 const auto &status = player_.status();
                 auto &resume = r->value->resume;
-                resume.position = seekTarget_ >= 0 ? seekTarget_ : status.position;
+                resume.position = resumeAt_ = seekTarget_ >= 0 ? seekTarget_ : status.position;
                 resume.paused = status.paused;
                 for (const auto &a : status.audio)
                     if (a.selected) resume.audio = a.id;
@@ -654,13 +615,13 @@ void App::pollJobs() {
                 seekTarget_ = -1;
                 seekPending_ = false;
                 ticket_ = session_.begin();
-                session_.resolved(ticket_, *r->value);
+                load(*r->value);
             }
         } else if (r->value) {
             startSource(std::move(*r->value));
         } else {
             std::fprintf(stderr, "playback: resolve failed: %s\n", r->error.c_str());
-            session_.resolveFailed(ticket_, r->error);
+            session_.resolveFailed(ticket_, refused_ ? RefusedError().what() : r->error);
         }
     }
 }
@@ -669,7 +630,10 @@ void App::frame(unsigned pressed, unsigned held) {
     now_ = ImGui::GetTime();
     ui::begin();
     bool ended = false;
-    for (const auto &event : player_.poll()) {
+    const auto events = player_.poll();
+    // Asked after the events, which may already hold the player's vaguer error.
+    if ((session_.state() == State::Loading || session_.state() == State::Playing) && hooks_.refused && hooks_.refused()) nextSource();
+    for (const auto &event : events) {
         const bool playing = session_.state() == State::Playing;
         session_.handle(event);
         ended = playing && event.type == PlayerEvent::Type::Ended && session_.state() == State::Idle;
@@ -677,6 +641,8 @@ void App::frame(unsigned pressed, unsigned held) {
     trackPlace(); // before a job can replace the stream
     if (ended) playbackEnded();
     pollJobs();
+    // On the TV, the TV makes it louder.
+    if (const int boost = hooks_.maxHeight() >= 1080 ? 0 : settings_.boost; boost != boost_) player_.setBoost(boost_ = boost);
     if (pressed & ButtonPlus) exit_ = true;
 
     if (session_.state() != State::Idle) {
@@ -893,6 +859,12 @@ std::vector<App::Setting> App::settings() {
         if (subtitleSizes[i].first == settings_.subtitlePercent) size = i;
     out.push_back({"Subtitle size", subtitleSizes[size].second, "",
                    [this, size](int by) { settings_.subtitlePercent = subtitleSizes[(size + size_t(by + 4)) % 4].first; }});
+    size_t louder = 0;
+    for (size_t i = 0; i < std::size(boosts); ++i)
+        if (boosts[i].first == settings_.boost) louder = i;
+    out.push_back({"Louder in the hand", boosts[louder].second,
+                   "For the console's quiet speakers, and for headphones. Loud scenes are held back, so they do not crackle.",
+                   [this, louder](int by) { settings_.boost = boosts[(louder + size_t(by + 3)) % 3].first; }});
     out.push_back({"Quality on the TV", settings_.dockedHeight >= 1080 ? "1080p" : "720p", "For the docked console. In the hand it is 720p.",
                    [this](int) { settings_.dockedHeight = settings_.dockedHeight >= 1080 ? 720 : 1080; }});
     out.push_back({"Play the next episode", onOff(settings_.autoNext), "By itself, a few seconds after an episode ends.",
@@ -953,7 +925,7 @@ void App::updateBrowsing(unsigned pressed) {
         return;
     }
     if (pressed & ButtonY) {
-        searchButton();
+        search();
         return;
     }
     const int tabs = provider_.hasCatalog() ? 4 : 1;
@@ -962,7 +934,6 @@ void App::updateBrowsing(unsigned pressed) {
     if ((pressed & ButtonR) || (barFocused_ && (pressed & ButtonRight))) ++tab;
     if (tab != int(tab_) && tab >= 0 && tab < tabs) return showTab(Tab(tab));
 
-    if (searchOpen_ && !resultsOpen_) return updateSearch(pressed);
     auto *shown = grid();
     if (!shown && tab_ == Tab::Home) {
         loadGenreShelf();
@@ -1029,7 +1000,7 @@ void App::updateBrowsing(unsigned pressed) {
 
 void App::updateDetails(unsigned pressed) {
     if (pressed & ButtonY) {
-        if (!searchButton()) return;
+        if (!search()) return;
         detailsJob_.cancel();
         opened_.clear();
         return;
@@ -1220,9 +1191,17 @@ std::vector<App::Option> App::options() {
                            player_.setSubtitlePercent(percent);
                            if (hooks_.saveSettings) hooks_.saveSettings(settings_);
                        }});
+    const bool docked = hooks_.maxHeight() >= 1080;
+    if (!docked) {
+        out.push_back({"Louder", false, nullptr});
+        for (const auto &[boost, name] : boosts)
+            out.push_back({name, settings_.boost == boost, [this, boost = boost] {
+                               settings_.boost = boost;
+                               if (hooks_.saveSettings) hooks_.saveSettings(settings_);
+                           }});
+    }
     // The console's own screen has 720 lines, so 1080p is only for the TV.
     out.push_back({"Quality", false, nullptr});
-    const bool docked = hooks_.maxHeight() >= 1080;
     for (const int height : {1080, 720}) {
         const auto choose = [this, docked, height] {
             if (!docked) return; // 720p already, and no reason to change the TV's

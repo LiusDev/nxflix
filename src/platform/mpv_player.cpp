@@ -108,10 +108,11 @@ MpvPlayer::MpvPlayer(const PlayerOptions &options) : options_(options) {
         {"hdr-compute-peak", "no"},
         {"dither-depth", "no"},
         {"deband", "no"},
-        // Noto Sans is small for its nominal size.
-        {"sub-font-size", "62"},
-        {"sub-border-size", "3"},
-        {"sub-shadow-offset", "1"},
+        // For subfont.ttf, Nunito Sans: capitals of 29 lines on a 720-line screen.
+        {"sub-font-size", "59"},
+        {"sub-border-size", "2.3"},
+        {"sub-shadow-offset", "1.5"},
+        {"sub-shadow-color", "#A0000000"},
     };
     for (const auto &[name, value] : settings)
         if (const int rc = mpv_set_option_string(mpv_, name, value); rc < 0)
@@ -384,6 +385,13 @@ void MpvPlayer::seekTo(double seconds) {
 
 void MpvPlayer::setSubtitlePercent(int percent) {
     command(mpv_, {"set", "sub-scale", std::to_string(percent / 100.0).c_str()});
+}
+
+void MpvPlayer::setBoost(int decibels) {
+    // Mixed down to stereo first: that adds channels up, and could clip after the limiter.
+    const auto filter = "lavfi=[aformat=sample_fmts=fltp:channel_layouts=stereo,volume=" + std::to_string(decibels) +
+                        "dB,alimiter=level=0:limit=0.95]";
+    command(mpv_, {"set", "af", decibels > 0 ? filter.c_str() : ""});
 }
 
 void MpvPlayer::setLanguages(const std::string &audio, const std::string &subtitles, bool showSubtitles) {

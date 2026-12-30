@@ -3,6 +3,13 @@
 The section of a version becomes its release notes, and the app shows it after
 updating.
 
+## 1.2.0
+
+- Search opens the console's own keyboard at once
+- New subtitle font, Nunito Sans, with a soft black shadow
+- Films sound louder in the hand. Change it in the settings, or with X during a film
+- When the server does not allow a video, tries its other sources, then says so instead of loading forever
+
 ## 1.1.2
 
 - Fixed: the app did not start again after an update. You will see this from the next update on

@@ -22,8 +22,9 @@ Bundled:
 - Be Vietnam Pro Medium and Bold as `romfs/ui/medium.ttf` and `bold.ttf`
   (`licenses/BeVietnamPro-OFL.txt`)
 - stb_image 2.34, public domain or MIT (`third_party/stb/stb_image.h`)
-- Noto Sans Medium as `romfs/mpv/subfont.ttf` (`licenses/NotoSans-OFL.txt`), with
-  symbols added from DejaVu Sans by `tools/make_subtitle_font.py`
+- Nunito Sans Bold as `romfs/mpv/subfont.ttf` (`licenses/NunitoSans-OFL.txt`), with
+  letters added from Noto Sans (`licenses/NotoSans-OFL.txt`) and symbols from
+  DejaVu Sans by `tools/make_subtitle_font.py`
 - Mozilla CA root bundle via curl, MPL-2.0; the source and license notice are
   retained in `romfs/certs/ca-certificates.crt`
 

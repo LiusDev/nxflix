@@ -216,21 +216,6 @@ int main(int argc, char **argv) {
     wait(2.5);
     shot("genre");
     press(ButtonY);
-    wait(0.3);
-    shot("search-empty");
-    for (const char c : std::string("ky")) { // from wherever the focus is: go to "a" first
-        press(ButtonUp, 7, 0.02);
-        press(ButtonLeft, 6, 0.02);
-        press(ButtonDown, (c - 'a') / 6, 0.02);
-        press(ButtonRight, (c - 'a') % 6, 0.02);
-        press(ButtonA);
-    }
-    wait(2);
-    shot("search");
-    press(ButtonRight, 6);
-    wait(1);
-    shot("search-suggestion");
-    press(ButtonY); // the system keyboard
     wait(2.5);
     shot("results");
     press(ButtonL); // series

@@ -7,6 +7,7 @@ namespace pp {
 
 struct Settings {
     int subtitlePercent = 100; // 50-200
+    int boost = 8;             // dB added to the sound in the hand: 0-20
     int dockedHeight = 1080;   // or 720: the quality to play on the TV
     bool subtitles = true;     // whether a title starts with them
     std::string audioLanguage, subtitleLanguage; // like those in config.json

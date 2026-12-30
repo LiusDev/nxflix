@@ -49,14 +49,15 @@ struct CannedHttp : IHttpClient {
         return requested.size();
     }
     std::atomic_int breaks{0}; // transfers to cut off half way
+    size_t piece = 4096;
     std::atomic_int stops{0};  // transfers the proxy gave up
     long stream(const std::string &url, const HttpHeaders &h, const CancelFlag &cancel, const ByteSink &sink) override {
         const auto r = get(url, h, cancel);
         if (r.status != 200) return r.status;
         const bool broken = breaks > 0 && breaks-- > 0;
         const size_t end = broken ? r.body.size() / 2 : r.body.size();
-        for (size_t at = 0; at < end; at += 4096)
-            if (!sink(r.body.data() + at, std::min<size_t>(4096, end - at))) {
+        for (size_t at = 0; at < end; at += piece)
+            if (!sink(r.body.data() + at, std::min<size_t>(piece, end - at))) {
                 ++stops;
                 throw ProviderError("Cancelled.");
             }
@@ -174,6 +175,34 @@ int main(int argc, char **argv) {
         // Cut short for good: mpv must see an error, not a complete file
         upstream.breaks = 3;
         CHECK(errorOf([&] { http.get(local + "film", {}, go); }) != "");
+        upstream.breaks = 0;
+        // A picture without a segment is a refusal: asked for once, and not passed on
+        const std::string webp = std::string("RIFF\x40\0\0\0WEBPVP8X", 16) + std::string(56, 0);
+        const auto empty = std::string("\x89PNG\r\n\x1a\n", 8) + std::string("\0\0\0\1IHDRxCRC!\0\0\0\0IENDCRC!", 25);
+        CHECK(!proxy.refused());
+        for (const auto &picture : {webp, empty}) {
+            upstream.replies["http://nas:1/no"] = picture;
+            for (const size_t piece : {1, 3, 5, 4096})
+                for (const HttpHeaders &h : {HttpHeaders{}, HttpHeaders{{"Range", "bytes=2-"}}}) {
+                    upstream.piece = piece;
+                    proxy.route({*parseUrl("http://nas:1/m.m3u8"), {{"/m.m3u8", "#EXTM3U\n"}}});
+                    const auto asked = upstream.count();
+                    const auto reply = http.get(local + "no", h, go);
+                    CHECK(reply.status == 403 && reply.body.empty() && upstream.count() == asked + 1);
+                    CHECK(proxy.refused() && !proxy.refused());
+                    // The player may insist; the server is left alone until the next stream
+                    CHECK(http.get(local + "no", h, go).status == 403 && http.get(local + "film", h, go).status == 403);
+                    CHECK(upstream.count() == asked + 1 && !proxy.refused());
+                }
+        }
+        upstream.piece = 4096;
+        proxy.route({*parseUrl("http://nas:1/m.m3u8"), {{"/m.m3u8", "#EXTM3U\n"}}});
+        upstream.replies["http://nas:1/after"] = empty + film;
+        CHECK(http.get(local + "after", {}, go).body == film && !proxy.refused());
+        // Cut off by the network, the same picture is only a broken transfer, and tried again
+        upstream.replies["http://nas:1/no"] = empty;
+        upstream.breaks = 3;
+        CHECK(http.get(local + "no", {}, go).status == 502 && !proxy.refused());
         upstream.breaks = 0;
         // Files already fetched are served without asking the server
         const auto before = upstream.count();

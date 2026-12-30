@@ -43,11 +43,10 @@ public:
     CatalogPage browse(const CatalogQuery &query, const CancelFlag &cancel) override;
     std::vector<Genre> getGenres(const CancelFlag &cancel) override;
     std::vector<MediaSummary> genreTitles(const std::string &genre, const CancelFlag &cancel) override;
-    std::vector<MediaSummary> suggest(const std::string &text, const CancelFlag &cancel) override;
     std::string getImage(const std::string &url, const CancelFlag &cancel) override;
     MediaDetails getTitle(const std::string &id, const CancelFlag &cancel) override;
     PlaybackSource getPlayback(const std::string &id, const std::string &episodeId, int maxHeight,
-                               const CancelFlag &cancel, const AudioTrackInfo &audio = {}) override;
+                               const CancelFlag &cancel, const AudioTrackInfo &audio = {}, int firstSource = 0) override;
 
 private:
     Episode episodeFrom(const nlohmann::json &item) const;
