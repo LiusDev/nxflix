@@ -4,7 +4,7 @@ OUT := $(ROOT)/build/$(shell uname -s)
 CXX ?= c++
 CXXFLAGS := -std=c++17 -g -O1 -Wall -Wextra -MMD -MP -fsanitize=address,undefined -isystem $(ROOT)/third_party -isystem $(ROOT)/third_party/imgui
 CORE := $(patsubst $(ROOT)/src/core/%.cpp,$(OUT)/core_%.o,$(wildcard $(ROOT)/src/core/*.cpp))
-UNIT := test_config_url test_provider test_session test_backend_provider test_images test_history test_update
+UNIT := test_config_url test_provider test_session test_backend_provider test_images test_history test_update test_hls
 
 .PHONY: check shots unit mock integration playback bench
 .SECONDARY:

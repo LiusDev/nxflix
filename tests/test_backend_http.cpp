@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdio>
 #include <map>
 #include <mutex>
 #include <thread>
@@ -87,21 +88,24 @@ int main(int argc, char **argv) {
         CHECK(provider.search("mẫu", go).size() == 2);
         const auto series = provider.getTitle("sample-series", go);
         CHECK(series.episodes.size() == 3 && series.summary.title == "Sample Series");
-        const auto source = provider.getPlayback("sample-series", "s2e1", 720, go);
-        const auto master = parseHls(http.get(source.url, {}, go).body);
-        CHECK(master.variants.size() == 1 && master.variants[0].height == 720 && master.subtitles.size() == 2);
-        CHECK(source.maxBandwidth == 1500000 && source.subtitles.size() == 2);
-
-        const auto media = http.get(source.url.substr(0, source.url.rfind('/')) + "/v720.m3u8", {}, go);
-        if (media.status != 200) {
+        std::FILE *media = std::fopen("tools/media/subs/eng.vtt", "rb"); // the last file it makes
+        if (!media) {
             std::printf("media checks skipped: run tools/make_test_media.sh\n");
         } else {
-            for (const auto &s : source.subtitles) CHECK(http.get(s.url, {}, go).body.compare(0, 6, "WEBVTT") == 0);
-            for (const char *layout : {"rawa", "iend"}) {
-                const auto base = proxy.route({*parseUrl("http://x/apng/"), {}}) + layout;
-                const auto init = http.get(base + "/v720_init.mp4", {}, go);
-                CHECK(init.status == 200 && init.body.compare(4, 4, "ftyp") == 0);
-                CHECK(http.get(base + "/v720_000.m4s", {}, go).body.substr(4, 4).find("PNG") == std::string::npos);
+            std::fclose(media);
+            const auto source = provider.getPlayback("sample-series", "s2e1", 720, go);
+            const auto master = parseHls(http.get(source.url, {}, go).body);
+            CHECK(master.variants.size() == 1 && master.variants[0].height == 720 && master.subtitles.size() == 2);
+            CHECK(source.maxBandwidth == 1500000 && source.subtitles.size() == 2);
+
+            {
+                for (const auto &s : source.subtitles) CHECK(http.get(s.url, {}, go).body.compare(0, 6, "WEBVTT") == 0);
+                for (const char *layout : {"rawa", "iend"}) {
+                    const auto base = proxy.route({*parseUrl("http://x/apng/"), {}}) + layout;
+                    const auto init = http.get(base + "/v720_init.mp4", {}, go);
+                    CHECK(init.status == 200 && init.body.compare(4, 4, "ftyp") == 0);
+                    CHECK(http.get(base + "/v720_000.m4s", {}, go).body.substr(4, 4).find("PNG") == std::string::npos);
+                }
             }
         }
     }

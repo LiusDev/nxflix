@@ -40,7 +40,7 @@ private:
     };
 
     int listenOn(int port);
-    void acceptLoop();
+    void acceptLoop(int listener);
     bool serve(int fd);
     enum class Relay { Sent, CutShort, IsPlaylist };
     Relay relay(int fd, const Url &url, std::string &playlist);

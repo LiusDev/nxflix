@@ -116,9 +116,11 @@ HlsProxy::HlsProxy(const Config &config, IHttpClient &http) : server_(config, ht
     sockaddr_in bound{};
     socklen_t size = sizeof bound;
     if (fd >= 0 && getsockname(fd, reinterpret_cast<sockaddr *>(&bound), &size) == 0) port_ = ntohs(bound.sin_port);
-    if (fd >= 0) close(fd); // the accept thread opens it again, as it does after sleep
-    if (!port_) throw std::runtime_error("The local stream proxy could not start.");
-    acceptThread_ = std::thread([this] { acceptLoop(); });
+    if (!port_) {
+        if (fd >= 0) close(fd);
+        throw std::runtime_error("The local stream proxy could not start.");
+    }
+    acceptThread_ = std::thread([this, fd] { acceptLoop(fd); });
 }
 
 HlsProxy::~HlsProxy() {
@@ -148,8 +150,7 @@ int HlsProxy::listenOn(int port) {
     return fd;
 }
 
-void HlsProxy::acceptLoop() {
-    int listener = -1;
+void HlsProxy::acceptLoop(int listener) {
     while (!stop_) {
         if (listener < 0 && (listener = listenOn(port_)) < 0) {
             std::this_thread::sleep_for(std::chrono::milliseconds(200));

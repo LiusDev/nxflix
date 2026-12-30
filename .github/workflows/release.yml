@@ -34,7 +34,8 @@ jobs:
       - name: Test
         run: |
           docker build -q -t nxflix-test -f docker/player-test.Dockerfile docker
-          docker run --rm --user "$(id -u):$(id -g)" -v "$PWD":/src nxflix-test make -C tests -j4 check
+          docker run --rm --user "$(id -u):$(id -g)" -v "$PWD":/src nxflix-test \
+            sh -c 'sh tools/make_test_media.sh && make -C tests -j4 check'
 
       - name: Build
         run: ./build.sh "APP_VERSION=${{ steps.version.outputs.version }}"

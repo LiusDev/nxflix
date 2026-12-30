@@ -1,0 +1,23 @@
+name: Test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+      - name: Unit and integration tests
+        run: |
+          docker build -q -t nxflix-test -f docker/player-test.Dockerfile docker
+          docker run --rm --user "$(id -u):$(id -g)" -v "$PWD":/src nxflix-test \
+            sh -c 'sh tools/make_test_media.sh && make -C tests -j4 check'

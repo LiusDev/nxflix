@@ -40,7 +40,7 @@ HlsPlaylist parseHls(const std::string &text) {
 
     HlsVariant pending;
     bool havePending = false;
-    size_t pos = 0;
+    size_t pos = startsWith(text, "\xEF\xBB\xBF") ? 3 : 0;
     while (pos < text.size()) {
         auto end = text.find('\n', pos);
         if (end == std::string::npos) end = text.size();
