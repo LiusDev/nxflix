@@ -115,6 +115,15 @@ int main(int argc, char **argv) {
     pressA();
     CHECK(until([&] { return status.paused; }));
     until([] { return false; }, 0.3);
+    // Up hides the controls at once, also while paused; the next button shows them
+    const auto drawn = [] { return ImGui::GetDrawData()->TotalVtxCount; };
+    CHECK(drawn() > 0);
+    frame(ButtonUp);
+    CHECK(drawn() == 0 && status.paused);
+    until([] { return false; }, 0.3);
+    CHECK(drawn() == 0);
+    press(ButtonUp);
+    CHECK(drawn() > 0);
     const double before = status.position;
     frame(ButtonLeft);
     for (int i = 0; i < 60; ++i) frame(0, ButtonLeft);

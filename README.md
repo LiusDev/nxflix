@@ -88,7 +88,7 @@ next start.
 |---|---|---|
 | A | Open / play | Pause |
 | B | Back | Stop (or cancel opening) |
-| ↑ ↓ | Move; ↑ from the top row reaches the tabs | ↓ lists the episodes of a series |
+| ↑ ↓ | Move; ↑ from the top row reaches the tabs | ↓ lists the episodes of a series; ↑ hides the controls |
 | X | More: details, My list, reload. On Play or an episode begun earlier: start over | Options: audio, subtitles, subtitle size, quality |
 | Y | Search | Next episode, while the last one's end plays |
 | ← → | Move; hold to go on | Seek 10 s; hold to go on |

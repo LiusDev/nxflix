@@ -3,6 +3,11 @@
 The section of a version becomes its release notes, and the app shows it after
 updating.
 
+## 1.1.1
+
+- ↑ during a film hides the controls at once, also while paused
+- "My list" has a bookmark, since a plus looked like the button that exits
+
 ## 1.1.0
 
 - "Continue watching" on Home, with your place in each title: A plays at once

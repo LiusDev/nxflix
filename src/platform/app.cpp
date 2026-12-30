@@ -389,7 +389,7 @@ void App::play(const std::string &episodeId, bool fromStart) {
     const auto *place = fromStart ? nullptr : placeOf(episodeId);
     resumeAt_ = place ? std::max(place->position - resumeEarlier, 0.0) : 0;
     place_ = {episodeId, 0, 0};
-    wasPlaying_ = wasPaused_ = false;
+    wasPlaying_ = wasPaused_ = controlsHidden_ = false;
     seekTarget_ = heightChanged_ = -1;
     seekPending_ = switching_ = false;
     playHeight_ = wantedHeight();
@@ -1128,6 +1128,11 @@ void App::updateSeek(unsigned pressed, unsigned held) {
     if (replayUntil_ >= 0 && seekTarget_ < 0 && status.position > replayUntil_) endReplay();
 }
 
+bool App::controlsWanted() const {
+    const auto &status = player_.status();
+    return status.paused || status.buffering || seekTarget_ >= 0 || now_ <= overlayUntil_;
+}
+
 void App::updatePlayback(unsigned pressed, unsigned held) {
     if (session_.state() != State::Playing) {
         seekTarget_ = -1;
@@ -1142,8 +1147,12 @@ void App::updatePlayback(unsigned pressed, unsigned held) {
     // The page may have failed to load when the film was started from Home.
     auto &details = opened_.back();
     if (!details.loaded && !details.error.empty() && now_ - details.failedAt > 20) loadDetails();
+    if (!controlsWanted()) controlsHidden_ = false;
     if (pressed) {
-        overlayUntil_ = now_ + 4;
+        const bool hide = (pressed & ButtonUp) && !(held & (ButtonLeft | ButtonRight)) && !options_ && !episodesOpen_ &&
+                          controlsWanted() && !controlsHidden_;
+        controlsHidden_ = hide;
+        overlayUntil_ = hide ? 0 : now_ + 4;
         unattended_ = 0;
     }
     if (episodesOpen_) {

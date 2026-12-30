@@ -57,7 +57,7 @@ void hints(const Hints &hints, float alpha = 1); // at the bottom right
 
 void spinner(float x, float y, float radius, double now);
 void playSign(float x, float y, float size, ImU32 color);
-void listSign(float x, float y, float size, bool listed, ImU32 color); // a plus, or a tick
+void listSign(float x, float y, float size, bool listed, ImU32 color); // a bookmark, filled when listed
 // Two play triangles that meet in an X. `progress` 0..1 flies them in.
 void logo(float x, float y, float size, float progress, float alpha = 1);
 

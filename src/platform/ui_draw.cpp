@@ -257,16 +257,15 @@ void playTriangle(float x, float y, float size, float direction, ImU32 back, ImU
 } // namespace
 
 void listSign(float x, float y, float size, bool listed, ImU32 color) {
-    const float r = size / 2;
-    if (listed) {
-        list->PathLineTo(at(x - r, y));
-        list->PathLineTo(at(x - r * 0.25f, y + r * 0.7f));
-        list->PathLineTo(at(x + r, y - r * 0.7f));
-        list->PathStroke(color, 0, 3 * scale);
-    } else {
-        rect(x - r, y - 1.5f, size, 3, color);
-        rect(x - 1.5f, y - r, 3, size, color);
+    const float w = size * 0.4f, h = size * 0.6f;
+    const ImVec2 left[] = {at(x - w, y - h), at(x, y - h), at(x, y + h * 0.4f), at(x - w, y + h)};
+    const ImVec2 right[] = {at(x, y - h), at(x + w, y - h), at(x + w, y + h), at(x, y + h * 0.4f)};
+    if (listed) { // in two halves, since the whole is not convex
+        list->AddConvexPolyFilled(left, 4, color);
+        list->AddConvexPolyFilled(right, 4, color);
     }
+    const ImVec2 all[] = {left[0], right[1], right[2], left[2], left[3]};
+    list->AddPolyline(all, 5, color, ImDrawFlags_Closed, 2.5f * scale);
 }
 void playSign(float x, float y, float size, ImU32 color) { playTriangle(x + size * 0.5f, y, size, 1, color, color); }
 

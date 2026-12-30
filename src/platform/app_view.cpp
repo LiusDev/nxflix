@@ -730,7 +730,7 @@ void App::drawPlayback() {
         spinner(640, 350, 38, now_);
         centered(Font::Small, 640, 340, color::white, std::to_string(status.bufferPercent) + "%");
     }
-    const bool visible = options_ || status.paused || status.buffering || seekTarget_ >= 0 || now_ <= overlayUntil_;
+    const bool visible = options_ || episodesOpen_ || (controlsWanted() && !controlsHidden_);
     const float alpha = visible ? 1 : 1 - std::clamp(float(now_ - overlayUntil_) / 0.3f, 0.0f, 1.0f);
     if (alpha > 0) {
         const ImU32 shade = fade(IM_COL32(0, 0, 0, 255), 0.85f * alpha), clear = IM_COL32(0, 0, 0, 0);
@@ -774,7 +774,7 @@ void App::drawPlayback() {
         outline(x, 500, w, 52, fade(color::white, 0.35f), 1.5f, 10);
         text(Font::Title, x + 16 + key(x + 16, 526, "Y") + 12, middle(Font::Title, 526), color::white, label);
     }
-    if (status.paused && !status.buffering && !options_ && !episodesOpen_) {
+    if (status.paused && !status.buffering && !options_ && !episodesOpen_ && !controlsHidden_) {
         circle(640, 350, 46, fade(color::background, 0.6f));
         rect(623, 330, 12, 40, color::white, 3);
         rect(645, 330, 12, 40, color::white, 3);

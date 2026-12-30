@@ -292,6 +292,9 @@ private:
     double resumeAt_ = 0, placeSaved_ = 0;
     bool wasPlaying_ = false, wasPaused_ = false;
 
+    // The bar and the hints on top of the film. Up hides them, also while paused.
+    bool controlsWanted() const;
+    bool controlsHidden_ = false; // until the next button, or until they would go anyway
     double overlayUntil_ = 0, softwareHevcSince_ = -1;
 
     // Seeking: the target moves while buttons are held; mpv seeks afterwards.
