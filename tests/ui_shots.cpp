@@ -293,6 +293,8 @@ int main(int argc, char **argv) {
     for (const bool news : {false, true}) {
         App::Hooks hooks{[] { return ""; }, [&] { return screen; }, {}};
         if (news) {
+            hooks.version = "1.0.0";
+            hooks.checkUpdate = [](const CancelFlag &) { return std::optional<Release>(); };
             hooks.news = UpdateRecord{"1.1.0", plainNotes("### Added\n- **Tự cập nhật** từ GitHub, rồi mở lại app.\n- A film with dozens of audio "
                                       "tracks opens at once, since only the chosen one is loaded and the others wait until you ask for them.\n\n"
                                       "### Fixed\n- Crash when starting again after `+`\n- one\n- two\n- three\n- four\n- five\n- six\n- seven")};
@@ -302,7 +304,10 @@ int main(int argc, char **argv) {
                 for (percent = 45; !cancel;) std::this_thread::sleep_for(std::chrono::milliseconds(5));
             };
         }
-        App other(provider, player, hooks, {}, &images);
+        Settings chosen;
+        chosen.audioLanguage = "eng";
+        chosen.subtitleLanguage = "vie";
+        App other(provider, player, hooks, chosen, &images);
         const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(12);
         while (std::chrono::steady_clock::now() < end) {
             io.DeltaTime = 0.012f;
@@ -312,5 +317,13 @@ int main(int argc, char **argv) {
             std::this_thread::sleep_for(std::chrono::milliseconds(12));
         }
         shot(news ? "news" : "updating");
+        if (!news) continue;
+        for (const unsigned button : {0u + ButtonA, 0u + ButtonMinus, 0u, 0u + ButtonDown, 0u + ButtonDown, 0u}) {
+            io.DeltaTime = 0.1f;
+            ImGui::NewFrame();
+            other.frame(button, button);
+            ImGui::Render();
+        }
+        shot("settings");
     }
 }

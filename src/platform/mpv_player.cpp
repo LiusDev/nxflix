@@ -199,7 +199,7 @@ std::vector<PlayerEvent> MpvPlayer::poll() {
             // Undo the previous title's track choices. Not before now: mpv would
             // apply this to the previous title, which it may still be closing.
             selectAudio(resume_.audio);
-            command(mpv_, {"set", "sid", "auto"});
+            command(mpv_, {"set", "sid", showSubtitles_ ? "auto" : "no"});
             observe();
             break;
         case MPV_EVENT_FILE_LOADED:
@@ -268,6 +268,7 @@ void MpvPlayer::chooseTracks() {
         selectSubtitle(resume_.subtitle);
         return;
     }
+    if (!showSubtitles_) return;
     // mpv has already chosen any embedded track in the preferred language.
     const auto &all = status_.subtitles;
     if (std::any_of(all.begin(), all.end(), [](const SubtitleTrackInfo &s) { return s.selected; })) return;
@@ -359,6 +360,14 @@ void MpvPlayer::seekTo(double seconds) {
 
 void MpvPlayer::setSubtitlePercent(int percent) {
     command(mpv_, {"set", "sub-scale", std::to_string(percent / 100.0).c_str()});
+}
+
+void MpvPlayer::setLanguages(const std::string &audio, const std::string &subtitles, bool showSubtitles) {
+    options_.audioLanguage = audio;
+    options_.subtitleLanguage = subtitles;
+    showSubtitles_ = showSubtitles;
+    command(mpv_, {"set", "alang", languageAliases(audio).c_str()});
+    command(mpv_, {"set", "slang", languageAliases(subtitles).c_str()});
 }
 
 void MpvPlayer::selectAudio(int id) {

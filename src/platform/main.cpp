@@ -97,7 +97,7 @@ unsigned translate(u64 down) {
         {HidNpadButton_L, pp::ButtonL},          {HidNpadButton_R, pp::ButtonR},
         {HidNpadButton_AnyLeft, pp::ButtonLeft}, {HidNpadButton_AnyRight, pp::ButtonRight},
         {HidNpadButton_Plus, pp::ButtonPlus},    {HidNpadButton_AnyUp, pp::ButtonUp},
-        {HidNpadButton_AnyDown, pp::ButtonDown},
+        {HidNpadButton_AnyDown, pp::ButtonDown}, {HidNpadButton_Minus, pp::ButtonMinus},
     };
     unsigned out = 0;
     for (const auto &m : map)
@@ -136,7 +136,8 @@ std::string ownPath(int argc, char **argv) {
     return usable ? path : "";
 }
 
-void addUpdates(pp::App::Hooks &hooks, pp::CurlHttpClient &github, const pp::Config &config, const std::string &appPath) {
+void addUpdates(pp::App::Hooks &hooks, pp::CurlHttpClient &github, const std::string &appPath) {
+    hooks.version = version;
     auto record = pp::loadUpdateRecord(updatePath);
     std::string failed; // was to be installed, but this is still the old version
     if (record && record->version == version) {
@@ -147,7 +148,7 @@ void addUpdates(pp::App::Hooks &hooks, pp::CurlHttpClient &github, const pp::Con
         std::remove(updatePath); // so the next start tries again
         std::fprintf(stderr, "update: %s was not installed\n", failed.c_str());
     }
-    if (!config.autoUpdate || appPath.empty() || !std::strcmp(version, "0.0.0")) return;
+    if (appPath.empty() || !std::strcmp(version, "0.0.0")) return;
     hooks.checkUpdate = [&github, failed](const pp::CancelFlag &cancel) -> std::optional<pp::Release> {
         const auto reply = github.get(releaseApi, {{"Accept", "application/vnd.github+json"}}, cancel);
         if (reply.status == 404) return std::nullopt; // no release yet
@@ -163,8 +164,15 @@ void addUpdates(pp::App::Hooks &hooks, pp::CurlHttpClient &github, const pp::Con
 }
 
 // Returns true if an update has been downloaded.
-bool runApp(pp::Renderer &renderer, const pp::Config &config, bool fullMemory, ExitGuard &exitGuard, const std::string &appPath) {
+bool runApp(pp::Renderer &renderer, pp::Config config, bool fullMemory, ExitGuard &exitGuard, const std::string &appPath) {
     pp::allowOnlyServer(config.server); // before anything can open a connection
+    pp::Settings defaults;
+    defaults.audioLanguage = config.preferredAudioLanguage;
+    defaults.subtitleLanguage = config.preferredSubtitleLanguage;
+    defaults.autoUpdate = config.autoUpdate;
+    const auto settings = pp::loadSettings(settingsPath, defaults);
+    config.preferredAudioLanguage = settings.audioLanguage;
+    config.preferredSubtitleLanguage = settings.subtitleLanguage;
     const pp::ShutdownStep httpClosed{"exit: http closed"};
     pp::CurlHttpClient http, github{true};
     bool updateReady = false;
@@ -192,6 +200,7 @@ bool runApp(pp::Renderer &renderer, const pp::Config &config, bool fullMemory, E
     options.shaderCacheDir = "/switch/nxflix/cache";
     const pp::ShutdownStep playerClosed{"exit: player closed"};
     pp::MpvPlayer player(options);
+    player.setLanguages(settings.audioLanguage, settings.subtitleLanguage, settings.subtitles);
     renderer.attachPlayer(player.handle());
     const pp::ShutdownStep videoClosed{"exit: video closed"};
     // Runs before `player` is destroyed, even if something below throws.
@@ -202,16 +211,16 @@ bool runApp(pp::Renderer &renderer, const pp::Config &config, bool fullMemory, E
         pp::App::Hooks hooks{askSearchText, [&] {
                          return renderer.height() == 1080 ? config.maxHeightDocked : config.maxHeightHandheld;
                      },
-                     [](const pp::Settings &settings) {
-                         if (!pp::saveSettings(settingsPath, settings))
+                     [&](const pp::Settings &chosen) {
+                         if (!pp::saveSettings(settingsPath, chosen, defaults))
                              std::fprintf(stderr, "cannot write %s\n", settingsPath);
                      },
                      [](const pp::History &history) {
                          if (!history.save(historyPath)) std::fprintf(stderr, "cannot write %s\n", historyPath);
                      }};
-        addUpdates(hooks, github, config, appPath);
+        addUpdates(hooks, github, appPath);
         pp::App app(*provider, player, std::move(hooks),
-                    pp::loadSettings(settingsPath), &images, pp::History::load(historyPath));
+                    settings, &images, pp::History::load(historyPath));
         bool keepAwake = false;
         while (appletMainLoop() && !app.exitRequested()) {
             renderer.updateSize();

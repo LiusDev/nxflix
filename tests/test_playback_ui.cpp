@@ -210,5 +210,44 @@ int main(int argc, char **argv) {
     CHECK(until([&] { return selected(status.subtitles) == text && status.subtitles[size_t(text)].id > 0; }));
     press(ButtonB);
     press(ButtonB);
+
+    // The settings page: English audio and no subtitles, from the next film on
+    CHECK(app.playback() == State::Idle);
+    press(ButtonB);
+    press(ButtonMinus);
+    press(ButtonRight); // from the film's own to Vietnamese
+    press(ButtonRight); // and to English
+    press(ButtonDown);
+    pressA(); // subtitles off
+    for (int i = 0; i < 3; ++i) press(ButtonDown);
+    docked = 0;
+    pressA(); // quality on the TV
+    CHECK(docked == 0); // saved on leaving
+    press(ButtonB);
+    CHECK(docked == 720);
+    pressA();
+    until([] { return false; }, 0.5);
+    pressA();
+    CHECK(until([&] { return app.playback() == State::Playing && status.position > 0.2 && status.audio.size() == 1; }));
+    CHECK(status.audio[0].language == "eng" && status.subtitles.size() == 66);
+    until([] { return false; }, 1);
+    CHECK(selected(status.subtitles) == -1);
+    press(ButtonB);
+    // Back on, in Vietnamese
+    press(ButtonB);
+    press(ButtonMinus);
+    press(ButtonDown);
+    pressA();
+    press(ButtonDown);
+    press(ButtonRight);
+    press(ButtonMinus);
+    until([] { return false; }, 1); // the lists load again
+    press(ButtonDown);
+    press(ButtonRight);
+    pressA();
+    until([] { return false; }, 0.5);
+    pressA();
+    CHECK(until([&] { return app.playback() == State::Playing && selected(status.subtitles) == 60 && status.subtitles[60].id > 0; }));
+    press(ButtonB);
     return report("playback_ui");
 }

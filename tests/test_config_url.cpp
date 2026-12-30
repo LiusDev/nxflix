@@ -87,6 +87,26 @@ int main() {
         std::fclose(file);
         CHECK(loadSettings(path).subtitlePercent == 100);
     }
+    // Languages and updates follow config.json until something else is chosen here
+    Settings fromConfig;
+    fromConfig.audioLanguage = "eng";
+    fromConfig.subtitleLanguage = "vie";
+    fromConfig.autoUpdate = false;
+    auto chosen = fromConfig;
+    chosen.audioLanguage = "";
+    chosen.subtitles = false;
+    CHECK(saveSettings(path, chosen, fromConfig));
+    auto later = fromConfig;
+    later.subtitleLanguage = "fra";
+    later.autoUpdate = true;
+    const auto read = loadSettings(path, later);
+    CHECK(read.audioLanguage.empty() && !read.subtitles && read.subtitleLanguage == "fra" && read.autoUpdate);
+    if (std::FILE *file = std::fopen(path.c_str(), "wb")) {
+        std::fputs(R"({"audioLanguage":"English","subtitleLanguage":5,"autoUpdate":"no","subtitles":1})", file);
+        std::fclose(file);
+    }
+    const auto bad = loadSettings(path, fromConfig);
+    CHECK(bad.audioLanguage == "eng" && bad.subtitleLanguage == "vie" && !bad.autoUpdate && bad.subtitles);
     std::remove(path.c_str());
     CHECK(!saveSettings("build/none/x.json", {}));
     return report("config_url");

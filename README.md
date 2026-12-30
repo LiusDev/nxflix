@@ -15,7 +15,7 @@ far. See [Check on hardware](#check-on-hardware).
 - Home with a Top 10 and genre rows, Movies, Series, Genres, search with suggestions
 - H.264 and HEVC decoded in hardware; 1080p docked, 720p in the hand
 - Resumes the last 30 titles, a few seconds before where you stopped
-- Audio, subtitle, subtitle size and quality menus
+- Settings page, and audio, subtitle and quality menus during a film
 - [Updates itself](#updates) from GitHub releases
 
 ## Install and configure
@@ -52,7 +52,8 @@ interrupted: the download waits until you stop it.
 The previous version stays beside the app as `nxflix.nro.bak`. If a new one does
 not start, delete `nxflix.nro` and rename the `.bak` file.
 
-`"autoUpdate": false` in `config.json` turns this off. GitHub is the only address
+"Automatic updates" in the [settings](#settings), or `"autoUpdate": false` in
+`config.json`, turns this off. GitHub is the only address
 besides your own server, and hosts of pictures it names, that the app contacts.
 Builds you make yourself have version 0.0.0 and never update.
 
@@ -90,6 +91,7 @@ next start.
 | Y | Search | |
 | ← → | Move; hold to go on | Seek 10 s; hold to go on |
 | L R | Change tab, or season | Seek 60 s; hold to go on |
+| − | Settings | |
 | + | Exit | Exit |
 
 With the `backend` API the catalog has four tabs: Home, Movies, Series and
@@ -106,7 +108,7 @@ first screen has its pictures, for at most 6 s after the catalog arrives.
 Holding a seek button moves the time shown, faster after 2.5 s; the film jumps
 when you let go. The lighter part of the bar is already downloaded, and goes on
 growing while paused. Playback starts, and restarts after a seek, with 6 s in
-hand. The subtitle size is kept in `/switch/nxflix/settings.json`.
+hand.
 
 The app remembers where you stopped in the last 30 titles, for a series in up to
 20 episodes each, in `/switch/nxflix/history.json`. Play then goes on 5 s earlier.
@@ -119,6 +121,16 @@ Docking or undocking during a film changes over to the variant that fits
 `maxHeightDocked` or `maxHeightHandheld`, at the same place, if there is one.
 "Quality" in the options menu picks 1080p or 720p for the TV, also during a film,
 and is kept in `settings.json`. In the hand 1080p is greyed out.
+
+### Settings
+
+Press − outside a film to set the audio language, whether films start with
+subtitles and in which language, the subtitle size, the quality on the TV, and
+automatic updates, or to look for an update now. The page saves when you leave it,
+in `/switch/nxflix/settings.json`. Languages and `autoUpdate` come from
+`config.json` until you choose something else here; a choice made here then wins.
+Titles and descriptions follow the subtitle language, if the server has them in
+several.
 
 ## Server API
 

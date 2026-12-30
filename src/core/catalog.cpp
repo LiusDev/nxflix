@@ -33,6 +33,21 @@ const Episode *findEpisode(const MediaDetails &details, const std::string &episo
     return nullptr;
 }
 
+std::vector<std::string> languageCodes() {
+    std::vector<std::string> out;
+    for (const auto &row : languages) out.push_back(row[1]);
+    return out;
+}
+
+std::string languageName(const std::string &code) {
+    static const char *const names[] = {"Vietnamese", "English", "Japanese", "Korean", "Chinese", "French", "German",
+                                        "Spanish", "Italian", "Portuguese", "Russian", "Thai", "Indonesian"};
+    static_assert(sizeof names / sizeof *names == sizeof languages / sizeof *languages);
+    for (size_t i = 0; i < sizeof names / sizeof *names; ++i)
+        if (sameLanguage(code, languages[i][1])) return names[i];
+    return code;
+}
+
 std::string languageAliases(const std::string &code) {
     std::string out = code;
     for (const auto &row : languages) {

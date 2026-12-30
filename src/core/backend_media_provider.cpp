@@ -91,7 +91,7 @@ const Json &movieOf(const Json &reply) {
 
 // The API has no episode ids, so season and number make one: "s1e2".
 Episode BackendMediaProvider::episodeFrom(const Json &item) const {
-    const auto &language = server_.config().preferredSubtitleLanguage;
+    const auto language = titleLanguage();
     if (!item.is_object()) malformed("an episode is not an object");
     Episode out;
     out.season = number(item, "season", 1);
@@ -107,7 +107,7 @@ Episode BackendMediaProvider::episodeFrom(const Json &item) const {
 }
 
 MediaSummary BackendMediaProvider::summaryFrom(const Json &item) const {
-    const auto &language = server_.config().preferredSubtitleLanguage;
+    const auto language = titleLanguage();
     MediaSummary out;
     out.id = text(item, "slug", true);
     out.title = localized(item, "title", language);
@@ -198,7 +198,7 @@ HomePage BackendMediaProvider::getHome(const CancelFlag &cancel) {
 
 std::vector<Genre> BackendMediaProvider::getGenres(const CancelFlag &cancel) {
     const auto json = parseObject(server_.fetch(server_.api("api/genres"), cancel));
-    const auto &language = server_.config().preferredSubtitleLanguage;
+    const auto language = titleLanguage();
     std::vector<Genre> out;
     for (const auto &item : list(json, "genres")) {
         if (!item.is_object()) continue;
@@ -246,7 +246,7 @@ CatalogPage BackendMediaProvider::browse(const CatalogQuery &query, const Cancel
 
 MediaDetails BackendMediaProvider::getTitle(const std::string &id, const CancelFlag &cancel) {
     const auto json = parseObject(server_.fetch(server_.api("api/title/" + percentEncode(id)), cancel));
-    const auto &language = server_.config().preferredSubtitleLanguage;
+    const auto language = titleLanguage();
     const auto &movie = movieOf(json);
     MediaDetails out;
     out.summary = summaryFrom(movie);
@@ -343,7 +343,7 @@ void BackendMediaProvider::openStream(const Url &stream, int maxHeight, const Au
     if (!playlist.valid) throw ProviderError("This title's stream is not an HLS playlist.");
     for (const auto &uri : playlist.uris) server_.mediaUrl(stream, uri); // throws on a foreign host
 
-    const auto *variant = pickVariant(playlist, maxHeight, server_.config().preferredAudioLanguage);
+    const auto *variant = pickVariant(playlist, maxHeight, audioLanguage());
     std::vector<Url> urls;
     if (variant) {
         request.files[stream.path] = keepVariant(master, *variant);
@@ -354,7 +354,7 @@ void BackendMediaProvider::openStream(const Url &stream, int maxHeight, const Au
         // A few are worth it, since changing between them is then immediate.
         out.audio.clear();
         if (audio.size() > 8) {
-            const auto pick = pickAudio(audio, wantedAudio, server_.config().preferredAudioLanguage);
+            const auto pick = pickAudio(audio, wantedAudio, audioLanguage());
             for (size_t i = 0; i < audio.size(); ++i)
                 out.audio.push_back({int(i) + 1, audio[i].language, audio[i].title, i == pick});
             audio = {HlsAudio(audio[pick])};

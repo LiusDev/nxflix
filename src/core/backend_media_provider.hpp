@@ -3,6 +3,7 @@
 #pragma once
 #include <functional>
 #include <map>
+#include <mutex>
 
 #include <nlohmann/json.hpp>
 
@@ -27,7 +28,14 @@ public:
     using Route = std::function<std::string(const StreamRequest &)>;
 
     BackendMediaProvider(const Config &config, IHttpClient &http, Route route)
-        : server_(config, http), route_(std::move(route)) {}
+        : server_(config, http), route_(std::move(route)), audioLanguage_(config.preferredAudioLanguage),
+          titleLanguage_(config.preferredSubtitleLanguage) {}
+
+    void setLanguages(const std::string &audio, const std::string &titles) override {
+        std::lock_guard<std::mutex> lock(mutex_);
+        audioLanguage_ = audio;
+        titleLanguage_ = titles;
+    }
 
     HomePage getHome(const CancelFlag &cancel) override;
     std::vector<MediaSummary> search(const std::string &query, const CancelFlag &cancel) override;
@@ -51,8 +59,19 @@ private:
                     PlaybackSource &out);
     void addOpeningFiles(std::vector<Url> &out, const Url &base, const HlsPlaylist &media, bool audio) const;
 
+    std::string audioLanguage() const {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return audioLanguage_;
+    }
+    std::string titleLanguage() const {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return titleLanguage_;
+    }
+
     ServerClient server_;
     Route route_;
+    mutable std::mutex mutex_; // for the two below: calls run on other threads
+    std::string audioLanguage_, titleLanguage_;
 };
 
 } // namespace pp

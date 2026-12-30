@@ -31,6 +31,7 @@ enum Button : unsigned {
     ButtonPlus = 1 << 8,
     ButtonUp = 1 << 9,
     ButtonDown = 1 << 10,
+    ButtonMinus = 1 << 11,
 };
 
 class App {
@@ -46,6 +47,7 @@ public:
         std::function<void(const Release &, std::atomic_int &percent, const CancelFlag &)> downloadUpdate = {};
         std::optional<UpdateRecord> news = {}; // shown once, after an update
         std::function<void()> newsSeen = {};
+        std::string version = {};
     };
 
     // Without `images`, titles are shown on plain tiles.
@@ -116,6 +118,8 @@ private:
 
     void updateBrowsing(unsigned pressed);
     void updateSearch(unsigned pressed);
+    void updateSettings(unsigned pressed);
+    void closeSettings();
     void updateDetails(unsigned pressed);
     void updatePlayback(unsigned pressed, unsigned held);
     void updateSeek(unsigned pressed, unsigned held);
@@ -135,6 +139,14 @@ private:
     };
     std::vector<Option> options();
 
+    // One line of the settings page.
+    struct Setting {
+        std::string label, value, help;
+        std::function<void(int)> change; // by -1 or 1; may be empty
+        std::function<void()> press = {}; // instead of a change by 1
+    };
+    std::vector<Setting> settings();
+
     // Drawing (app_view.cpp)
     void drawUpdate();
     void drawNews();
@@ -149,6 +161,7 @@ private:
     void drawGrid(Grid &grid);
     void drawGenres();
     void drawSearch();
+    void drawSettings();
     void drawEpisodes(Details &details, const std::vector<Episode> &episodes, float &y, bool focused);
     void drawDetails();
     void drawOpening();
@@ -167,6 +180,10 @@ private:
     bool updateReady_ = false;
     std::atomic_int updatePercent_{0};
     std::string updateError_;
+    std::string updateNote_; // how the last check went, on the settings page
+    bool settingsOpen_ = false;
+    int settingFocus_ = 0;
+    Settings settingsBefore_; // when the page was opened
     float newsScroll_ = 0, newsRoom_ = 0; // how far the notes are, and can be, scrolled
     double navRepeat_ = 0;
 

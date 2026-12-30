@@ -246,6 +246,8 @@ int main() {
         auto english = parseConfig(R"({"serverBaseUrl":"http://nas:8091","preferredAudioLanguage":"eng"})").config;
         BackendMediaProvider picky(english, http, [](const StreamRequest &) { return ""; });
         CHECK(picky.getPlayback("many", "", 720, go).audio[40].selected);
+        picky.setLanguages("x9", "");
+        CHECK(picky.getPlayback("many", "", 720, go).audio[9].selected);
         CHECK(provider.getPlayback("many", "", 720, go, many.audio[7]).audio[7].selected);
         kept = parseHls(routed.files["/api/hls/t/many.m3u8"]).audio;
         CHECK(kept.size() == 1 && kept[0].uri == "many7.m3u8");

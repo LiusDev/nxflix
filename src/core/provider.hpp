@@ -27,6 +27,8 @@ public:
     virtual ~IMediaProvider() = default;
     virtual HomePage getHome(const CancelFlag &cancel) = 0;
     virtual std::vector<MediaSummary> search(const std::string &query, const CancelFlag &cancel) = 0;
+    // The languages to prefer from the next call on: for audio, and for titles.
+    virtual void setLanguages(const std::string &, const std::string &) {}
     // Servers that can list titles by type and genre; the others only search.
     virtual bool hasCatalog() const { return false; }
     virtual CatalogPage browse(const CatalogQuery &query, const CancelFlag &cancel) {

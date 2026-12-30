@@ -63,14 +63,15 @@ struct Key {
     float width, height;
     Ink ink; // unused for "+", which is drawn
 };
-bool isPlus(const char *name) { return name[0] == '+' && !name[1]; }
+// The + and - buttons, whose signs are drawn: the font's are too small.
+bool isSign(const char *name) { return (name[0] == '+' || name[0] == '-') && !name[1]; }
 Key keyFor(const char *name) {
     auto even = [](float outer, float inner) { return int(outer - inner) % 2 ? outer + 1 : outer; };
-    Key key{0, std::round(22 * scale), inkOf(Font::Small, isPlus(name) ? "H" : name)};
+    Key key{0, std::round(22 * scale), inkOf(Font::Small, isSign(name) ? "H" : name)};
     const auto capital = inkOf(Font::Small, "H");
     key.height = even(key.height, std::round(capital.bottom - capital.top));
     const float ink = std::round(key.ink.right - key.ink.left);
-    key.width = isPlus(name) ? key.height : std::max(key.height, even(std::max(key.height, ink + std::round(14 * scale)), ink));
+    key.width = isSign(name) ? key.height : std::max(key.height, even(std::max(key.height, ink + std::round(14 * scale)), ink));
     return key;
 }
 
@@ -196,12 +197,13 @@ float key(float x, float y, const char *name, float alpha) {
     list->AddRectFilled(ImVec2(left, top), ImVec2(left + key.width, top + key.height),
                         fade(IM_COL32(236, 238, 244, 255), alpha), key.height / 2);
     const ImU32 color = fade(color::background, alpha);
-    if (isPlus(name)) {
+    if (isSign(name)) {
         // Arms with the height's parity, so that they land on whole pixels
         const float odd = float(int(key.height) % 2), thick = 2 * std::round(scale) + odd,
                     reach = 2 * std::round(5 * scale) + odd;
         const float cx = left + key.width / 2, cy = top + key.height / 2;
         list->AddRectFilled(ImVec2(cx - reach / 2, cy - thick / 2), ImVec2(cx + reach / 2, cy + thick / 2), color);
+        if (name[0] == '-') return key.width / scale;
         list->AddRectFilled(ImVec2(cx - thick / 2, cy - reach / 2), ImVec2(cx + thick / 2, cy - thick / 2), color);
         list->AddRectFilled(ImVec2(cx - thick / 2, cy + thick / 2), ImVec2(cx + thick / 2, cy + reach / 2), color);
     } else {

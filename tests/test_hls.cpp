@@ -49,6 +49,7 @@ int main() {
                                "#EXTM3U\n#EXT-X-STREAM-INF:RESOLUTION=x,BANDWIDTH=\n"})
         CHECK(parseHls(broken).valid && parseHls(broken).variants.empty());
 
+    CHECK(languageName("vi") == "Vietnamese" && languageName("ind") == "Indonesian" && languageName("xx") == "xx" && languageCodes().size() == 13);
     CHECK(formatTime(0) == "0:00" && formatTime(245) == "4:05" && formatTime(3723) == "1:02:03");
     return report("hls");
 }

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <iterator>
 #include <map>
 #include <set>
 #include <utility>
@@ -24,6 +25,9 @@ std::string trackLabel(const std::string &language, const std::string &title, in
     if (!title.empty() || !language.empty()) return title + language;
     return "Track " + std::to_string(id);
 }
+
+constexpr std::pair<int, const char *> subtitleSizes[] = {
+    {75, "Small"}, {100, "Normal"}, {125, "Large"}, {150, "Very large"}};
 
 // Moves the focus along a row; it stops at the ends.
 void move(int &focus, unsigned pressed, size_t count) {
@@ -58,11 +62,12 @@ App::App(IMediaProvider &provider, MpvPlayer &player, Hooks hooks, Settings sett
     series_.title = "Series";
     series_.query.type = MediaType::Series;
     loadHome();
-    if (hooks_.checkUpdate) updateJob_.start(hooks_.checkUpdate);
+    if (hooks_.checkUpdate && settings_.autoUpdate) updateJob_.start(hooks_.checkUpdate);
 }
 
 App::~App() {
     if (wasPlaying_) savePlace();
+    if (settingsOpen_ && hooks_.saveSettings) hooks_.saveSettings(settings_);
 }
 
 void App::loadHome() {
@@ -342,6 +347,7 @@ void App::pollUpdate() {
         if (r->value) release_ = std::move(*r->value);
         else std::fprintf(stderr, "update: check failed: %s\n", r->error.c_str());
         if (release_) std::fprintf(stderr, "update: %s is out\n", release_->version.c_str());
+        updateNote_ = !r->value ? "Could not check: " + r->error : release_ ? "" : "This is the latest version.";
     }
     if (auto r = downloadJob_.poll()) {
         if (r->value) {
@@ -541,7 +547,81 @@ void App::frame(unsigned pressed, unsigned held) {
     if (images_) images_->endFrame(now_);
 }
 
+// "" = the stream's own choice. A code from config.json that is not in the list is kept.
+static std::string nextLanguage(const std::string &now, int by) {
+    auto codes = languageCodes();
+    codes.insert(codes.begin(), "");
+    auto at = std::find_if(codes.begin(), codes.end(), [&](const std::string &c) { return c == now || sameLanguage(now, c); });
+    if (at == codes.end()) at = codes.insert(at, now);
+    return codes[size_t(int(at - codes.begin()) + by + int(codes.size())) % codes.size()];
+}
+
+std::vector<App::Setting> App::settings() {
+    const auto language = [](const std::string &code) { return code.empty() ? std::string("The film's own") : languageName(code); };
+    const auto onOff = [](bool on) { return std::string(on ? "On" : "Off"); };
+    std::vector<Setting> out;
+    out.push_back({"Audio language", language(settings_.audioLanguage), "Used whenever a film has it.",
+                   [this](int by) { settings_.audioLanguage = nextLanguage(settings_.audioLanguage, by); }});
+    out.push_back({"Subtitles", onOff(settings_.subtitles), "Whether a film starts with subtitles. You can always turn them on or off while watching.",
+                   [this](int) { settings_.subtitles = !settings_.subtitles; }});
+    out.push_back({"Subtitle language", language(settings_.subtitleLanguage),
+                   "Titles and descriptions are shown in it too, if the server has them.",
+                   [this](int by) { settings_.subtitleLanguage = nextLanguage(settings_.subtitleLanguage, by); }});
+    size_t size = 1;
+    for (size_t i = 0; i < std::size(subtitleSizes); ++i)
+        if (subtitleSizes[i].first == settings_.subtitlePercent) size = i;
+    out.push_back({"Subtitle size", subtitleSizes[size].second, "",
+                   [this, size](int by) { settings_.subtitlePercent = subtitleSizes[(size + size_t(by + 4)) % 4].first; }});
+    out.push_back({"Quality on the TV", settings_.dockedHeight >= 1080 ? "1080p" : "720p", "For the docked console. In the hand it is 720p.",
+                   [this](int) { settings_.dockedHeight = settings_.dockedHeight >= 1080 ? 720 : 1080; }});
+    if (hooks_.checkUpdate) {
+        out.push_back({"Automatic updates", onOff(settings_.autoUpdate), "Looks for a new version at every start, and installs it.",
+                       [this](int) { settings_.autoUpdate = !settings_.autoUpdate; }});
+        out.push_back({"Check for updates", updateJob_.running() ? "Checking" : "Version " + hooks_.version, updateNote_, nullptr, [this] {
+                           if (updateJob_.running()) return;
+                           updateNote_.clear();
+                           updateJob_.start(hooks_.checkUpdate);
+                       }});
+    } else if (!hooks_.version.empty()) {
+        out.push_back({"Version", hooks_.version, "This copy does not update itself.", nullptr});
+    }
+    return out;
+}
+
+void App::updateSettings(unsigned pressed) {
+    const auto lines = settings();
+    if (pressed & (ButtonB | ButtonMinus)) return closeSettings();
+    if (pressed & ButtonUp) --settingFocus_;
+    if (pressed & ButtonDown) ++settingFocus_;
+    settingFocus_ = std::clamp(settingFocus_, 0, int(lines.size()) - 1);
+    const auto &line = lines[size_t(settingFocus_)];
+    if (line.change && (pressed & (ButtonLeft | ButtonRight | ButtonA))) line.change(pressed & ButtonLeft ? -1 : 1);
+    else if (line.press && (pressed & ButtonA)) line.press();
+}
+
+void App::closeSettings() {
+    settingsOpen_ = false;
+    if (hooks_.saveSettings) hooks_.saveSettings(settings_);
+    player_.setSubtitlePercent(settings_.subtitlePercent);
+    const bool titles = settings_.subtitleLanguage != settingsBefore_.subtitleLanguage;
+    if (!titles && settings_.audioLanguage == settingsBefore_.audioLanguage && settings_.subtitles == settingsBefore_.subtitles) return;
+    player_.setLanguages(settings_.audioLanguage, settings_.subtitleLanguage, settings_.subtitles);
+    provider_.setLanguages(settings_.audioLanguage, settings_.subtitleLanguage);
+    if (!titles) return;
+    loadHome(); // everything on screen is in the old language
+    for (auto *list : {&movies_, &series_, &genre_, &results_})
+        if (list->loaded || list->job.running()) loadGrid(*list, true);
+}
+
 void App::updateBrowsing(unsigned pressed) {
+    if (settingsOpen_) return updateSettings(pressed);
+    if (pressed & ButtonMinus) {
+        settingsOpen_ = true;
+        settingFocus_ = 0;
+        updateNote_.clear();
+        settingsBefore_ = settings_;
+        return;
+    }
     if (pressed & ButtonY) {
         searchButton();
         return;
@@ -749,9 +829,7 @@ std::vector<App::Option> App::options() {
         out.push_back({trackLabel(s.language, s.title, number), s.selected, [this, number] { player_.selectSubtitle(number); }});
     }
     out.push_back({"Subtitle size", false, nullptr});
-    static const std::pair<int, const char *> sizes[] = {
-        {75, "Small"}, {100, "Normal"}, {125, "Large"}, {150, "Very large"}};
-    for (const auto &[percent, name] : sizes)
+    for (const auto &[percent, name] : subtitleSizes)
         out.push_back({name, settings_.subtitlePercent == percent, [this, percent = percent] {
                            settings_.subtitlePercent = percent;
                            player_.setSubtitlePercent(percent);

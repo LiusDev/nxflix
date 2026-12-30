@@ -57,6 +57,8 @@ public:
     void togglePause();
     void seekTo(double seconds);
     void setSubtitlePercent(int percent);
+    // For the titles loaded from now on.
+    void setLanguages(const std::string &audio, const std::string &subtitles, bool showSubtitles);
     void selectAudio(int id); // 0 = by language
     void selectSubtitle(int number); // in status().subtitles, from 1; 0 = off. Loads the file if needed
 
@@ -77,6 +79,7 @@ private:
     ResumePoint resume_;
     std::string wantedSubtitle_; // address of the external one being loaded
     uint64_t subtitleRequest_ = 0; // the last one's number, for its reply
+    bool showSubtitles_ = true;
     bool oneOfManyAudio_ = false;  // the stream holds one of PlaybackSource::audio
     long current_ = 0; // mpv's id for the active START_FILE, never exposed to the session
     bool started_ = false;

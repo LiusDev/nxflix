@@ -13,4 +13,5 @@ First public release.
 - Titles with dozens of audio tracks and subtitles open quickly
 - Requests are tried again when the connection fails
 - Frees the memory of the player's threads on exit, which could crash the next start
+- Settings page (−): default audio and subtitles, subtitle size, TV quality, updates
 - Updates itself from GitHub and shows what is new

@@ -243,7 +243,7 @@ void App::drawTopBar() {
         key(x + 6, 40, "R", 0.55f);
     }
     float right = width - margin;
-    for (const auto &[button, label] : {std::pair{"+", "Exit"}, std::pair{"Y", "Search"}}) {
+    for (const auto &[button, label] : {std::pair{"+", "Exit"}, std::pair{"-", "Settings"}, std::pair{"Y", "Search"}}) {
         right -= textWidth(Font::Body, label);
         text(Font::Body, right, middle(Font::Body, 40), color::text, label);
         key(right - 31, 40, button);
@@ -253,6 +253,7 @@ void App::drawTopBar() {
 
 void App::drawBrowsing() {
     background();
+    if (settingsOpen_) return drawSettings();
     if (auto *shown = grid()) drawGrid(*shown);
     else if (searchOpen_) drawSearch();
     else if (tab_ == Tab::Genres) drawGenres();
@@ -365,6 +366,36 @@ void App::drawGenres() {
         if (chosen) outline(x - 4, y - 4, w + 8, h + 8, color::white, 3, 13);
     }
     unclip();
+}
+
+void App::drawSettings() {
+    constexpr float left = 200, w = width - 2 * left, line = 60;
+    text(Font::Huge, left, 56, color::white, "Settings");
+    const auto lines = settings();
+    float y = 138;
+    for (size_t i = 0; i < lines.size(); ++i, y += line) {
+        const auto &setting = lines[i];
+        const bool focused = int(i) == settingFocus_;
+        const float middleY = y + (line - 8) / 2;
+        const ImU32 ink = focused ? color::background : color::white;
+        rect(left, y, w, line - 8, focused ? color::white : fade(color::white, 0.07f), 10);
+        text(Font::Body, left + 24, middle(Font::Body, middleY), ink, setting.label);
+        float right = left + w - 24;
+        if (focused && setting.change) {
+            right -= textWidth(Font::Body, "\xE2\x86\x92");
+            text(Font::Body, right, middle(Font::Body, middleY), ink, "\xE2\x86\x92");
+            right -= 12;
+        }
+        right -= textWidth(Font::Body, setting.value);
+        text(Font::Body, right, middle(Font::Body, middleY), focused ? ink : color::dim, setting.value);
+        if (focused && setting.change)
+            text(Font::Body, right - 12 - textWidth(Font::Body, "\xE2\x86\x90"), middle(Font::Body, middleY), ink, "\xE2\x86\x90");
+    }
+    const auto &now = lines[size_t(std::clamp(settingFocus_, 0, int(lines.size()) - 1))];
+    paragraph(Font::Body, left + 24, y + 14, w - 48, 2, color::dim, now.help);
+    if (now.change) hints({{"\xE2\x86\x90 \xE2\x86\x92", "Change"}, {"B", "Back"}});
+    else if (now.press) hints({{"A", "Check"}, {"B", "Back"}});
+    else hints({{"B", "Back"}});
 }
 
 void App::drawSearch() {
