@@ -1,0 +1,6 @@
+build/
+tools/media/
+__pycache__/
+*.nro
+.DS_Store
+/config.json

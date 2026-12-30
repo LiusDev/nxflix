@@ -1,0 +1,823 @@
+#include "app.hpp"
+
+#include <algorithm>
+#include <cstdio>
+#include <map>
+#include <set>
+#include <utility>
+
+#include "../core/catalog.hpp"
+#include "crash_report.hpp"
+#include "ui_draw.hpp"
+
+namespace pp {
+namespace {
+
+using State = PlaybackSession::State;
+constexpr int gridColumns = 7, genreColumns = 4, letterColumns = 6, suggestionColumns = 5;
+constexpr size_t genreShelves = 8; // on Home
+constexpr double resumeEarlier = 5, savePlaceEvery = 60; // seconds
+constexpr size_t maxOpened = 20; // related titles on top of each other
+
+std::string trackLabel(const std::string &language, const std::string &title, int id) {
+    if (!title.empty() && !language.empty()) return title + " (" + language + ")";
+    if (!title.empty() || !language.empty()) return title + language;
+    return "Track " + std::to_string(id);
+}
+
+// Moves the focus along a row; it stops at the ends.
+void move(int &focus, unsigned pressed, size_t count) {
+    if (pressed & ButtonLeft) --focus;
+    if (pressed & ButtonRight) ++focus;
+    focus = std::clamp(focus, 0, std::max(int(count) - 1, 0));
+}
+
+// Moves the focus in a grid. Returns false when it leaves at the top.
+bool moveInGrid(int &focus, unsigned pressed, size_t count, int columns) {
+    const int last = std::max(int(count) - 1, 0), column = focus % columns;
+    if ((pressed & ButtonLeft) && column > 0) --focus;
+    if ((pressed & ButtonRight) && column < columns - 1) ++focus;
+    if ((pressed & ButtonDown) && focus / columns < last / columns) focus += columns;
+    if (pressed & ButtonUp) {
+        if (focus < columns) return false;
+        focus -= columns;
+    }
+    focus = std::clamp(focus, 0, last);
+    return true;
+}
+
+} // namespace
+
+App::App(IMediaProvider &provider, MpvPlayer &player, Hooks hooks, Settings settings, ImageCache *images,
+         History history)
+    : provider_(provider), player_(player), hooks_(std::move(hooks)), images_(images), settings_(settings),
+      history_(std::move(history)), session_(player) {
+    player_.setSubtitlePercent(settings_.subtitlePercent);
+    movies_.title = "Movies";
+    movies_.query.type = MediaType::Movie;
+    series_.title = "Series";
+    series_.query.type = MediaType::Series;
+    loadHome();
+    if (hooks_.checkUpdate) updateJob_.start(hooks_.checkUpdate);
+}
+
+App::~App() {
+    if (wasPlaying_) savePlace();
+}
+
+void App::loadHome() {
+    homeError_.clear();
+    genresJob_.cancel();
+    genreShelfJob_.cancel();
+    homeJob_.start([this](const CancelFlag &cancel) { return provider_.getHome(cancel); });
+}
+
+void App::loadGenreShelf() {
+    if (shelfGenres_.empty() || genreShelfJob_.running() || homeJob_.running() ||
+        homeRow_ + 3 < int(home_.sections.size())) return;
+    genreShelfJob_.start([this, name = shelfGenres_.back()](const CancelFlag &cancel) {
+        return provider_.genreTitles(name, cancel);
+    });
+}
+
+void App::loadGrid(Grid &grid, bool restart) {
+    if (restart) {
+        grid.items.clear();
+        grid.loaded = grid.more = false;
+        grid.focus = 0;
+        grid.scroll = 0;
+        grid.query.page = 1;
+    }
+    grid.error.clear();
+    grid.job.start([this, query = grid.query](const CancelFlag &cancel) { return provider_.browse(query, cancel); });
+}
+
+void App::pollGrid(Grid &grid) {
+    auto r = grid.job.poll();
+    if (!r) return;
+    if (!r->value) {
+        grid.error = r->error;
+        return;
+    }
+    std::set<std::string> known;
+    for (const auto &item : grid.items) known.insert(item.id);
+    const size_t before = grid.items.size();
+    for (auto &item : r->value->items)
+        if (known.insert(item.id).second) grid.items.push_back(std::move(item));
+    grid.loaded = true;
+    // A server that ignores "page" would send the first one for ever.
+    grid.more = r->value->more && grid.items.size() > before;
+    ++grid.query.page;
+}
+
+App::Grid *App::grid() {
+    if (resultsOpen_) return &results_;
+    if (searchOpen_) return nullptr;
+    if (tab_ == Tab::Movies) return &movies_;
+    if (tab_ == Tab::Series) return &series_;
+    if (tab_ == Tab::Genres && genreOpen_) return &genre_;
+    return nullptr;
+}
+
+void App::showTab(Tab tab) {
+    resultsOpen_ = genreOpen_ = searchOpen_ = false;
+    results_.job.cancel();
+    suggestJob_.cancel();
+    genre_.job.cancel();
+    tab_ = tab;
+    auto *shown = grid();
+    if (shown && !shown->loaded && !shown->job.running()) loadGrid(*shown, true);
+    if (tab == Tab::Home && home_.sections.empty() && !homeJob_.running()) loadHome();
+}
+
+bool App::searchButton() {
+    if (!provider_.hasCatalog() || (searchOpen_ && !resultsOpen_ && opened_.empty())) return search();
+    if (!searchOpen_) onSuggestions_ = false;
+    searchOpen_ = true;
+    resultsOpen_ = barFocused_ = false;
+    return true;
+}
+
+bool App::search() {
+    const auto query = hooks_.askSearchText();
+    if (query.empty()) return false;
+    showResults(query);
+    return true;
+}
+
+void App::showResults(const std::string &query) {
+    results_.title = "Results for \"" + query + "\"";
+    results_.query = {};
+    results_.query.text = query;
+    resultsOpen_ = true;
+    barFocused_ = false;
+    loadGrid(results_, true);
+}
+
+void App::updateSearch(unsigned pressed) {
+    const bool enough = searchText_.size() >= 2; // the server ignores less
+    if (pressed & ButtonB) {
+        searchOpen_ = false;
+        suggestJob_.cancel();
+        // The tab below may have been left before it was loaded.
+        if (auto *below = grid(); below && !below->loaded && !below->job.running()) loadGrid(*below, true);
+        return;
+    }
+    const auto before = searchText_;
+    if ((pressed & ButtonX) && !searchText_.empty()) searchText_.pop_back();
+    if (onSuggestions_) {
+        if ((pressed & ButtonLeft) && suggestionFocus_ % suggestionColumns == 0) onSuggestions_ = false;
+        else moveInGrid(suggestionFocus_, pressed, suggestions_.size(), suggestionColumns);
+        if ((pressed & ButtonA) && !suggestions_.empty()) return openTitle(suggestions_[size_t(suggestionFocus_)]);
+    } else {
+        int row = std::min(searchKey_ / letterColumns, letters / letterColumns);
+        int column = row * letterColumns < letters ? searchKey_ % letterColumns : (searchKey_ - letters) * 2;
+        const int width = row * letterColumns < letters ? 1 : 2;
+        if (pressed & ButtonLeft) column = std::max(column - width, 0);
+        if (pressed & ButtonRight) {
+            if (column + width < letterColumns) column += width;
+            else if (!suggestions_.empty()) onSuggestions_ = true;
+        }
+        if (pressed & ButtonUp) row = std::max(row - 1, 0);
+        if (pressed & ButtonDown) row = std::min(row + 1, letters / letterColumns);
+        searchKey_ = row * letterColumns < letters ? row * letterColumns + column : letters + column / 2;
+        if ((pressed & ButtonA) && !onSuggestions_) {
+            if (searchKey_ < letters) searchText_ += searchText_.size() < 40 ? std::string(1, letterOf(searchKey_)) : "";
+            else if (searchKey_ == letters && !searchText_.empty() && searchText_.back() != ' ') searchText_ += ' ';
+            else if (searchKey_ == letters + 1 && !searchText_.empty()) searchText_.pop_back();
+            else if (searchKey_ == letters + 2 && enough) return showResults(searchText_);
+        }
+    }
+    if (searchText_ != before) searchChanged_ = now_;
+    // Ask once the typing pauses.
+    if (searchText_ == suggestedFor_ || now_ - searchChanged_ < 0.25) return;
+    suggestedFor_ = searchText_;
+    suggestError_.clear();
+    if (searchText_.size() < 2) {
+        suggestJob_.cancel();
+        suggestions_.clear();
+        onSuggestions_ = false;
+        return;
+    }
+    suggestJob_.start([this, text = searchText_](const CancelFlag &cancel) { return provider_.suggest(text, cancel); });
+}
+
+void App::openTitle(const MediaSummary &title) {
+    Details details;
+    details.media.summary = title; // shown at once; the rest follows
+    details.lastEpisode = history_.episodeOf(title.id);
+    if (opened_.size() >= maxOpened) opened_.pop_front();
+    opened_.push_back(std::move(details));
+    loadDetails();
+}
+
+void App::loadDetails() {
+    opened_.back().error.clear();
+    detailsJob_.start([this, id = opened_.back().media.summary.id](const CancelFlag &cancel) {
+        return provider_.getTitle(id, cancel);
+    });
+}
+
+std::vector<App::DetailRow> App::detailRows(const Details &details) {
+    std::vector<DetailRow> rows;
+    if (!details.loaded) return rows;
+    const bool series = details.media.summary.type == MediaType::Series;
+    if (!series || !details.media.episodes.empty()) rows.push_back(DetailRow::Play);
+    if (series && seasonsOf(details.media).size() > 1) rows.push_back(DetailRow::Seasons);
+    if (series && !details.media.episodes.empty()) rows.push_back(DetailRow::Episodes);
+    if (!details.media.related.empty()) rows.push_back(DetailRow::Related);
+    return rows;
+}
+
+// What the Play button starts: the episode last played, or the first one.
+std::string App::episodeToPlay(const Details &details) const {
+    if (details.media.episodes.empty()) return {};
+    if (findEpisode(details.media, details.lastEpisode)) return details.lastEpisode;
+    return details.media.episodes.front().id;
+}
+
+const History::Place *App::placeOf(const std::string &episodeId) const {
+    return history_.find(opened_.back().media.summary.id, episodeId);
+}
+
+// Follows the position while a title plays, and keeps it when it no longer does,
+// whatever the reason. It is also saved on pause and once a minute, in case the
+// console loses power.
+void App::trackPlace() {
+    if (session_.state() != State::Playing) {
+        if (std::exchange(wasPlaying_, false)) savePlace();
+        return;
+    }
+    const auto &status = player_.status();
+    if (!wasPlaying_) {
+        wasPlaying_ = true;
+        placeSaved_ = now_;
+    }
+    if (status.duration > 0 && status.position > 0) {
+        place_.position = seekTarget_ >= 0 ? seekTarget_ : status.position;
+        place_.duration = status.duration;
+    }
+    const bool paused = std::exchange(wasPaused_, status.paused);
+    if ((status.paused && !paused) || (!status.paused && now_ - placeSaved_ > savePlaceEvery)) savePlace();
+}
+
+void App::savePlace() {
+    placeSaved_ = now_;
+    if (place_.duration <= 0 || opened_.empty()) return;
+    auto &details = opened_.back();
+    const auto &episodes = details.media.episodes;
+    std::string next;
+    for (size_t i = 0; i + 1 < episodes.size(); ++i)
+        if (episodes[i].id == place_.episode) next = episodes[i + 1].id;
+    history_.watched(details.media.summary.id, place_, next);
+    if (session_.state() != State::Playing) {
+        const auto episode = history_.episodeOf(details.media.summary.id);
+        if (!episode.empty()) details.lastEpisode = episode;
+    }
+    if (hooks_.saveHistory) hooks_.saveHistory(history_);
+}
+
+void App::play(const std::string &episodeId, bool fromStart) {
+    crashStage("ui play");
+    options_ = false;
+    softwareHevcSince_ = -1;
+    opened_.back().lastEpisode = episodeId;
+    const auto *place = fromStart ? nullptr : placeOf(episodeId);
+    resumeAt_ = place ? std::max(place->position - resumeEarlier, 0.0) : 0;
+    place_ = {episodeId, 0, 0};
+    wasPlaying_ = wasPaused_ = false;
+    seekTarget_ = heightChanged_ = -1;
+    seekPending_ = switching_ = false;
+    playHeight_ = wantedHeight();
+    audioChoice_ = {};
+    ticket_ = session_.begin();
+    playJob_.start([this, id = opened_.back().media.summary.id, episodeId, height = playHeight_](
+                       const CancelFlag &cancel) { return provider_.getPlayback(id, episodeId, height, cancel); });
+}
+
+int App::wantedHeight() const { return std::min(hooks_.maxHeight(), std::max(settings_.dockedHeight, 720)); }
+
+// After docking, undocking or another choice of quality, looks for the variant that suits the new screen
+// while the current one plays on. pollJobs() then changes over.
+void App::followScreenHeight() {
+    const int height = wantedHeight();
+    if (height == playHeight_) {
+        heightChanged_ = -1;
+        return;
+    }
+    if (heightChanged_ < 0) heightChanged_ = ImGui::GetTime();
+    if (ImGui::GetTime() - heightChanged_ < 1 || seekPending_) return;
+    heightChanged_ = -1;
+    playHeight_ = height;
+    switchStream();
+}
+
+void App::switchStream() {
+    switching_ = true;
+    playJob_.start([this, id = opened_.back().media.summary.id, episode = opened_.back().lastEpisode, height = playHeight_,
+                    audio = audioChoice_](const CancelFlag &cancel) {
+        return provider_.getPlayback(id, episode, height, cancel, audio);
+    });
+}
+
+static bool sameTrack(const AudioTrackInfo &a, const AudioTrackInfo &b) {
+    return a.language == b.language && a.title == b.title;
+}
+
+// The one audio track in a stream that has too many to hold them all.
+static AudioTrackInfo heldAudio(const PlaybackSource &source) {
+    for (const auto &a : source.audio)
+        if (a.selected) return a;
+    return {};
+}
+
+void App::chooseAudio(const AudioTrackInfo &audio) {
+    if (sameTrack(audio, audioChoice_.id ? audioChoice_ : heldAudio(session_.source()))) return;
+    audioChoice_ = audio;
+    switchStream();
+}
+
+void App::pollUpdate() {
+    if (auto r = updateJob_.poll()) {
+        if (r->value) release_ = std::move(*r->value);
+        else std::fprintf(stderr, "update: check failed: %s\n", r->error.c_str());
+        if (release_) std::fprintf(stderr, "update: %s is out\n", release_->version.c_str());
+    }
+    if (auto r = downloadJob_.poll()) {
+        if (r->value) {
+            updateReady_ = exit_ = true;
+        } else {
+            updateError_ = r->error;
+            std::fprintf(stderr, "update: %s\n", r->error.c_str());
+        }
+    }
+}
+
+// What is new after an update, or the download of the next one. Never during a film.
+void App::updateDialog(unsigned pressed, unsigned held) {
+    if (hooks_.news) {
+        const float step = 600 * ImGui::GetIO().DeltaTime;
+        if (held & ButtonDown) newsScroll_ += step;
+        if (held & ButtonUp) newsScroll_ -= step;
+        newsScroll_ = std::clamp(newsScroll_, 0.0f, newsRoom_);
+        if (pressed & (ButtonA | ButtonB)) {
+            hooks_.news.reset();
+            if (hooks_.newsSeen) hooks_.newsSeen();
+        }
+        return;
+    }
+    if (updateReady_) return;
+    if (pressed & ButtonB) { // until the next start
+        downloadJob_.cancel();
+        release_.reset();
+        return;
+    }
+    if (pressed & ButtonA) updateError_.clear();
+    if (updateError_.empty() && !downloadJob_.running())
+        downloadJob_.start([this, release = *release_](const CancelFlag &cancel) {
+            hooks_.downloadUpdate(release, updatePercent_, cancel);
+            return true;
+        });
+}
+
+void App::pollJobs() {
+    pollUpdate();
+    if (auto r = homeJob_.poll()) {
+        if (r->value) {
+            home_ = std::move(*r->value);
+            homeShelves_.assign(home_.sections.size(), {});
+            homeRow_ = 0;
+            homeScroll_ = 0;
+            genres_.clear();
+            shelfGenres_.clear();
+            for (const auto &name : home_.genres) genres_.push_back({name, 0, ""});
+            genreFocus_ = std::clamp(genreFocus_, 0, std::max(int(genres_.size()) - 1, 0));
+            if (provider_.hasCatalog())
+                genresJob_.start([this](const CancelFlag &cancel) { return provider_.getGenres(cancel); });
+        } else {
+            homeError_ = r->error;
+        }
+        homeSince_ = now_;
+    }
+    if (auto r = genresJob_.poll()) {
+        if (!r->value) {
+            std::fprintf(stderr, "genres: %s\n", r->error.c_str()); // an older server; the names will do
+        } else if (!r->value->empty()) {
+            genres_ = std::move(*r->value);
+            genreFocus_ = std::clamp(genreFocus_, 0, int(genres_.size()) - 1);
+            auto largest = genres_;
+            std::stable_sort(largest.begin(), largest.end(), [](const Genre &a, const Genre &b) { return a.count > b.count; });
+            if (largest.size() > genreShelves) largest.resize(genreShelves);
+            for (auto it = largest.rbegin(); it != largest.rend(); ++it) shelfGenres_.push_back(it->name);
+        }
+    }
+    if (auto r = genreShelfJob_.poll()) {
+        if (!r->value) {
+            std::fprintf(stderr, "genre %s: %s\n", shelfGenres_.back().c_str(), r->error.c_str());
+            shelfGenres_.clear(); // X tries again
+        } else {
+            if (!r->value->empty()) {
+                home_.sections.push_back({shelfGenres_.back(), std::move(*r->value), false});
+                homeShelves_.emplace_back();
+            }
+            shelfGenres_.pop_back();
+        }
+    }
+    if (auto r = suggestJob_.poll()) {
+        suggestions_ = r->value ? std::move(*r->value) : std::vector<MediaSummary>{};
+        suggestError_ = r->error;
+        suggestionFocus_ = 0;
+        if (suggestions_.empty()) onSuggestions_ = false;
+    }
+    for (auto *g : {&movies_, &series_, &genre_, &results_}) pollGrid(*g);
+    if (auto r = detailsJob_.poll(); r && !opened_.empty()) {
+        auto &details = opened_.back();
+        if (r->value) {
+            // Lists may know more about a title than its own page.
+            auto known = std::move(details.media.summary);
+            details.media = std::move(*r->value);
+            auto &summary = details.media.summary;
+            if (summary.poster.empty()) summary.poster = known.poster;
+            if (summary.backdrop.empty()) summary.backdrop = known.backdrop;
+            if (summary.nextAir.empty()) summary.nextAir = known.nextAir;
+            details.loaded = true;
+            // Point at the episode to go on with.
+            if (const auto *episode = findEpisode(details.media, details.lastEpisode)) {
+                const auto seasons = seasonsOf(details.media);
+                details.season = int(std::find(seasons.begin(), seasons.end(), episode->season) - seasons.begin());
+                const auto all = episodesOf(details.media, episode->season);
+                for (size_t i = 0; i < all.size(); ++i)
+                    if (all[i].id == episode->id) details.episodes.focus = int(i);
+            }
+        } else {
+            details.error = r->error;
+        }
+    }
+    if (auto r = playJob_.poll()) {
+        if (std::exchange(switching_, false)) {
+            if (session_.state() != State::Playing) return;
+            const auto held = heldAudio(session_.source());
+            if (!r->value) {
+                std::fprintf(stderr, "playback: keeping this stream: %s\n", r->error.c_str());
+                audioChoice_ = held;
+            } else if (r->value->height != session_.source().height || !sameTrack(heldAudio(*r->value), held)) {
+                const auto &status = player_.status();
+                auto &resume = r->value->resume;
+                resume.position = seekTarget_ >= 0 ? seekTarget_ : status.position;
+                resume.paused = status.paused;
+                for (const auto &a : status.audio)
+                    if (a.selected) resume.audio = a.id;
+                resume.subtitle = 0;
+                for (size_t i = 0; i < status.subtitles.size(); ++i)
+                    if (status.subtitles[i].selected) resume.subtitle = int(i) + 1;
+                std::fprintf(stderr, "playback: %dp to %dp at %.1f s\n", session_.source().height, r->value->height,
+                             resume.position);
+                seekTarget_ = -1;
+                seekPending_ = false;
+                ticket_ = session_.begin();
+                session_.resolved(ticket_, *r->value);
+            }
+        } else if (r->value) {
+            crashStage("playback resolved");
+            std::fprintf(stderr, "playback: resolved %s\n", r->value->url.c_str());
+            r->value->resume.position = resumeAt_;
+            session_.resolved(ticket_, *r->value);
+        } else {
+            std::fprintf(stderr, "playback: resolve failed: %s\n", r->error.c_str());
+            session_.resolveFailed(ticket_, r->error);
+        }
+    }
+}
+
+void App::frame(unsigned pressed, unsigned held) {
+    now_ = ImGui::GetTime();
+    ui::begin();
+    for (const auto &event : player_.poll()) session_.handle(event);
+    trackPlace(); // before a job can replace the stream
+    pollJobs();
+    if (pressed & ButtonPlus) exit_ = true;
+
+    if (session_.state() != State::Idle) {
+        if (images_) images_->pause(); // the network and the GPU are the player's
+        updatePlayback(pressed, held);
+        trackPlace();
+        if (session_.state() == State::Playing) drawPlayback();
+        else if (session_.state() != State::Idle) drawOpening();
+        if (session_.state() != State::Idle) return;
+        pressed = held = 0;
+    }
+
+    // A held direction repeats.
+    constexpr unsigned directions = ButtonUp | ButtonDown | ButtonLeft | ButtonRight;
+    if (pressed & directions) navRepeat_ = now_ + 0.35;
+    else if ((held & directions) && now_ >= navRepeat_) {
+        pressed |= held & directions;
+        navRepeat_ = now_ + 0.09;
+    }
+
+    if (splash_ && splashDone()) {
+        splash_ = false;
+        splashEnded_ = now_;
+    }
+    const bool dialog = !splash_ && dialogOpen();
+    if (dialog) {
+        updateDialog(pressed, held);
+        pressed = held = 0; // nothing for the screen behind it
+    }
+    if (splash_) {
+        drawSplash();
+    } else if (!opened_.empty()) {
+        updateDetails(pressed);
+        if (session_.state() != State::Idle) drawOpening();
+        else if (!opened_.empty()) drawDetails();
+        else drawBrowsing();
+    } else {
+        updateBrowsing(pressed);
+        if (!opened_.empty()) drawDetails();
+        else drawBrowsing();
+    }
+    if (dialog && hooks_.news) drawNews();
+    else if (dialog && release_) drawUpdate();
+    if (images_) images_->endFrame(now_);
+}
+
+void App::updateBrowsing(unsigned pressed) {
+    if (pressed & ButtonY) {
+        searchButton();
+        return;
+    }
+    const int tabs = provider_.hasCatalog() ? 4 : 1;
+    int tab = int(tab_);
+    if ((pressed & ButtonL) || (barFocused_ && (pressed & ButtonLeft))) --tab;
+    if ((pressed & ButtonR) || (barFocused_ && (pressed & ButtonRight))) ++tab;
+    if (tab != int(tab_) && tab >= 0 && tab < tabs) return showTab(Tab(tab));
+
+    if (searchOpen_ && !resultsOpen_) return updateSearch(pressed);
+    auto *shown = grid();
+    if (!shown && tab_ == Tab::Home) {
+        loadGenreShelf();
+        if (!homeError_.empty() && !homeJob_.running() && now_ - homeSince_ > 10) loadHome();
+    }
+    if (pressed & ButtonB) {
+        if (resultsOpen_ || (tab_ == Tab::Genres && genreOpen_)) {
+            shown->job.cancel();
+            (resultsOpen_ ? resultsOpen_ : genreOpen_) = false;
+            barFocused_ = false;
+            // The tab below may have been left before it was loaded.
+            if (auto *below = grid(); below && !below->loaded && !below->job.running()) loadGrid(*below, true);
+        } else if (tab_ != Tab::Home) {
+            barFocused_ = false;
+            showTab(Tab::Home);
+        } else {
+            homeRow_ = 0;
+        }
+        return;
+    }
+    if (pressed & ButtonX) return shown ? loadGrid(*shown, true) : loadHome();
+    if (barFocused_) {
+        if (pressed & (ButtonDown | ButtonA)) barFocused_ = false;
+        return;
+    }
+
+    if (shown) {
+        if (!moveInGrid(shown->focus, pressed, shown->items.size(), gridColumns)) barFocused_ = tabs > 1;
+        const int left = int(shown->items.size()) - shown->focus;
+        if (shown->more && !shown->job.running() && shown->error.empty() && left <= 2 * gridColumns)
+            loadGrid(*shown, false);
+        if ((pressed & ButtonA) && !shown->items.empty()) openTitle(shown->items[size_t(shown->focus)]);
+    } else if (tab_ == Tab::Genres) {
+        if (!moveInGrid(genreFocus_, pressed, genres_.size(), genreColumns)) barFocused_ = true;
+        if ((pressed & ButtonA) && !genres_.empty()) {
+            genre_.title = genre_.query.genre = genres_[size_t(genreFocus_)].name;
+            genreOpen_ = true;
+            loadGrid(genre_, true);
+        }
+    } else if (!home_.sections.empty()) {
+        if (pressed & ButtonUp) {
+            if (homeRow_ == 0) barFocused_ = tabs > 1;
+            else --homeRow_;
+        }
+        if ((pressed & ButtonDown) && homeRow_ + 1 < int(home_.sections.size())) ++homeRow_;
+        const auto &items = home_.sections[size_t(homeRow_)].items;
+        auto &shelf = homeShelves_[size_t(homeRow_)];
+        move(shelf.focus, pressed, items.size());
+        if ((pressed & ButtonA) && !items.empty()) openTitle(items[size_t(shelf.focus)]);
+    }
+}
+
+void App::updateDetails(unsigned pressed) {
+    if (pressed & ButtonY) {
+        if (!searchButton()) return;
+        detailsJob_.cancel();
+        opened_.clear();
+        return;
+    }
+    if (pressed & ButtonB) {
+        detailsJob_.cancel();
+        opened_.pop_back();
+        return;
+    }
+    auto &details = opened_.back();
+    if (!details.error.empty() && (pressed & ButtonX)) loadDetails();
+    const auto rows = detailRows(details);
+    if (rows.empty()) return;
+    if (pressed & ButtonUp) --details.row;
+    if (pressed & ButtonDown) ++details.row;
+    details.row = std::clamp(details.row, 0, int(rows.size()) - 1);
+    const auto row = rows[size_t(details.row)];
+
+    const auto seasons = seasonsOf(details.media);
+    const int season = details.season;
+    if (row == DetailRow::Seasons) move(details.season, pressed, seasons.size());
+    if (pressed & ButtonL) --details.season;
+    if (pressed & ButtonR) ++details.season;
+    details.season = std::clamp(details.season, 0, std::max(int(seasons.size()) - 1, 0));
+    if (details.season != season) details.episodes = {};
+
+    if (row == DetailRow::Play) {
+        const auto episode = episodeToPlay(details);
+        if (pressed & ButtonA) play(episode);
+        else if ((pressed & ButtonX) && placeOf(episode)) play(episode, true);
+    } else if (row == DetailRow::Seasons) {
+        if (pressed & ButtonA) ++details.row;
+    } else if (row == DetailRow::Episodes) {
+        const auto episodes = episodesOf(details.media, seasons[size_t(details.season)]);
+        move(details.episodes.focus, pressed, episodes.size());
+        const auto &episode = episodes[size_t(details.episodes.focus)].id;
+        if (pressed & ButtonA) play(episode);
+        else if ((pressed & ButtonX) && placeOf(episode)) play(episode, true);
+    } else {
+        move(details.related.focus, pressed, details.media.related.size());
+        if (pressed & ButtonA) openTitle(MediaSummary(details.media.related[size_t(details.related.focus)]));
+    }
+}
+
+void App::rejectSoftwareHevc() {
+    const auto &status = player_.status();
+    if (status.codec != "hevc" || status.decoder != "no") {
+        softwareHevcSince_ = -1;
+    } else if (softwareHevcSince_ < 0) {
+        softwareHevcSince_ = ImGui::GetTime();
+    } else if (ImGui::GetTime() - softwareHevcSince_ > 1.5) {
+        session_.fail("This HEVC file cannot use the hardware decoder, and software decoding is too slow. "
+                      "Re-encode it as 8- or 10-bit 4:2:0 HEVC, or as H.264.");
+    }
+}
+
+// Left and right move by 10 seconds, L and R by a minute; holding repeats, and
+// speeds up. mpv seeks once, when the target has settled, because every seek
+// drops what was being downloaded.
+void App::updateSeek(unsigned pressed, unsigned held) {
+    const auto &status = player_.status();
+    const double now = ImGui::GetTime();
+    auto stepOf = [](unsigned buttons) {
+        return buttons & ButtonLeft ? -10 : buttons & ButtonRight ? 10 : buttons & ButtonL ? -60 : buttons & ButtonR ? 60 : 0;
+    };
+    int step = stepOf(pressed);
+    if (step) {
+        seekRepeat_ = now + 0.4;
+        holdStarted_ = now;
+    } else if (seekPending_ && now >= seekRepeat_ && (step = stepOf(held))) {
+        seekRepeat_ = now + 0.12;
+        if (now - holdStarted_ > 2.5) step *= 3;
+    }
+    if (step) {
+        if (seekTarget_ < 0) seekTarget_ = status.position;
+        seekTarget_ = std::max(seekTarget_ + step, 0.0);
+        // Not to the very end, which would close the title
+        if (status.duration > 0) seekTarget_ = std::min(seekTarget_, std::max(status.duration - 5, 0.0));
+        seekPending_ = true;
+        seekChanged_ = now;
+        overlayUntil_ = now + 4;
+    } else if (seekPending_ && !stepOf(held) && now - seekChanged_ > 0.25) {
+        player_.seekTo(seekTarget_);
+        seekPending_ = false;
+        seekChanged_ = now;
+    } else if (seekTarget_ >= 0 && !seekPending_ && !status.seeking && now - seekChanged_ > 0.5) {
+        seekTarget_ = -1; // mpv is there
+    }
+}
+
+void App::updatePlayback(unsigned pressed, unsigned held) {
+    if (session_.state() != State::Playing) {
+        seekTarget_ = -1;
+        overlayUntil_ = now_ + 4;
+        if (pressed & ButtonB) {
+            playJob_.cancel();
+            session_.cancel();
+        }
+        return;
+    }
+    followScreenHeight();
+    if (pressed) overlayUntil_ = now_ + 4;
+    if (pressed & ButtonX) {
+        options_ = !options_;
+        optionFocus_ = 0;
+        optionName_.clear();
+        optionScroll_ = 0;
+    } else if (options_) {
+        updateOptions(pressed, held);
+    } else if (pressed & ButtonB) {
+        playJob_.cancel();
+        session_.cancel();
+        return;
+    } else if (pressed & ButtonA) {
+        player_.togglePause();
+    }
+    updateSeek(options_ ? 0 : pressed, options_ ? 0 : held);
+    rejectSoftwareHevc();
+}
+
+std::vector<App::Option> App::options() {
+    const auto &status = player_.status();
+    std::vector<Option> out;
+    out.push_back({"Audio", false, nullptr});
+    for (const auto &a : status.audio)
+        out.push_back({trackLabel(a.language, a.title, a.id), a.selected, [this, id = a.id] { player_.selectAudio(id); }});
+    if (const auto &many = session_.source().audio; !many.empty()) {
+        out.resize(1);
+        const auto now = audioChoice_.id ? audioChoice_ : heldAudio(session_.source());
+        for (const auto &a : many)
+            out.push_back({trackLabel(a.language, a.title, a.id), sameTrack(a, now), [this, a] { chooseAudio(a); }});
+    }
+    out.push_back({"Subtitles", false, nullptr});
+    const bool none = std::none_of(status.subtitles.begin(), status.subtitles.end(),
+                                   [](const SubtitleTrackInfo &s) { return s.selected; });
+    out.push_back({"Off", none, [this] { player_.selectSubtitle(0); }});
+    for (int number = 1; number <= int(status.subtitles.size()); ++number) {
+        const auto &s = status.subtitles[size_t(number) - 1];
+        out.push_back({trackLabel(s.language, s.title, number), s.selected, [this, number] { player_.selectSubtitle(number); }});
+    }
+    out.push_back({"Subtitle size", false, nullptr});
+    static const std::pair<int, const char *> sizes[] = {
+        {75, "Small"}, {100, "Normal"}, {125, "Large"}, {150, "Very large"}};
+    for (const auto &[percent, name] : sizes)
+        out.push_back({name, settings_.subtitlePercent == percent, [this, percent = percent] {
+                           settings_.subtitlePercent = percent;
+                           player_.setSubtitlePercent(percent);
+                           if (hooks_.saveSettings) hooks_.saveSettings(settings_);
+                       }});
+    // The console's own screen has 720 lines, so 1080p is only for the TV.
+    out.push_back({"Quality", false, nullptr});
+    const bool docked = hooks_.maxHeight() >= 1080;
+    for (const int height : {1080, 720}) {
+        const auto choose = [this, docked, height] {
+            if (!docked) return; // 720p already, and no reason to change the TV's
+            settings_.dockedHeight = height;
+            if (hooks_.saveSettings) hooks_.saveSettings(settings_);
+        };
+        const bool possible = docked || height == 720;
+        out.push_back({std::to_string(height) + "p" + (possible ? "" : " (docked only)"),
+                       possible && (wantedHeight() >= 1080) == (height == 1080),
+                       possible ? std::function<void()>(choose) : nullptr, !possible});
+    }
+    return out;
+}
+
+// optionFocus_ counts only the lines that can be chosen.
+void App::updateOptions(unsigned pressed, unsigned held) {
+    if (pressed & ButtonB) {
+        options_ = false;
+        return;
+    }
+    auto lines = options();
+    std::vector<std::string> names;
+    std::vector<int> headings; // the first choice under each
+    std::string heading;
+    std::map<std::string, int> seen; // two tracks may have the same label
+    for (const auto &line : lines) {
+        if (line.choose) {
+            const auto name = heading + "/" + line.label;
+            names.push_back(name + "/" + std::to_string(seen[name]++));
+        } else if (!line.disabled) {
+            heading = line.label;
+            headings.push_back(int(names.size()));
+        }
+    }
+    lines.erase(std::remove_if(lines.begin(), lines.end(), [](const Option &o) { return !o.choose; }), lines.end());
+    // Tracks are missing for a moment when the quality changes.
+    const auto same = std::find(names.begin(), names.end(), optionName_);
+    if (same != names.end()) optionFocus_ = int(same - names.begin());
+    // Held, up and down go on by themselves: there can be over a hundred lines.
+    if (pressed & (ButtonUp | ButtonDown)) optionsHeld_ = now_ + 0.4;
+    else if ((held & (ButtonUp | ButtonDown)) && now_ >= optionsHeld_) {
+        optionsHeld_ = now_ + 0.05;
+        pressed |= held & (ButtonUp | ButtonDown);
+    }
+    if (pressed & ButtonUp) --optionFocus_;
+    if (pressed & ButtonDown) ++optionFocus_;
+    // L and R go from heading to heading.
+    if (pressed & ButtonR) {
+        const auto next = std::upper_bound(headings.begin(), headings.end(), optionFocus_);
+        if (next != headings.end()) optionFocus_ = *next;
+    }
+    if (pressed & ButtonL) {
+        const auto here = std::lower_bound(headings.begin(), headings.end(), optionFocus_);
+        if (here != headings.begin()) optionFocus_ = *std::prev(here);
+    }
+    optionFocus_ = std::clamp(optionFocus_, 0, int(lines.size()) - 1);
+    if (pressed || same != names.end() || optionName_.empty()) optionName_ = names[size_t(optionFocus_)];
+    if (pressed & ButtonA) lines[size_t(optionFocus_)].choose();
+}
+
+} // namespace pp

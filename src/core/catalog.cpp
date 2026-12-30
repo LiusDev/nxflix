@@ -1,0 +1,62 @@
+#include "catalog.hpp"
+
+#include <cstdio>
+
+namespace pp {
+namespace {
+// ISO 639-1, 639-2/T, 639-2/B. Codes not listed only match themselves.
+const char *const languages[][3] = {
+    {"vi", "vie", ""},    {"en", "eng", ""},    {"ja", "jpn", ""},    {"ko", "kor", ""},
+    {"zh", "zho", "chi"}, {"fr", "fra", "fre"}, {"de", "deu", "ger"}, {"es", "spa", ""},
+    {"it", "ita", ""},    {"pt", "por", ""},    {"ru", "rus", ""},    {"th", "tha", ""},
+    {"id", "ind", ""},
+};
+} // namespace
+
+std::vector<int> seasonsOf(const MediaDetails &details) {
+    std::vector<int> out;
+    for (const auto &e : details.episodes)
+        if (out.empty() || out.back() != e.season) out.push_back(e.season);
+    return out;
+}
+
+std::vector<Episode> episodesOf(const MediaDetails &details, int season) {
+    std::vector<Episode> out;
+    for (const auto &e : details.episodes)
+        if (e.season == season) out.push_back(e);
+    return out;
+}
+
+const Episode *findEpisode(const MediaDetails &details, const std::string &episodeId) {
+    for (const auto &e : details.episodes)
+        if (e.id == episodeId) return &e;
+    return nullptr;
+}
+
+std::string languageAliases(const std::string &code) {
+    std::string out = code;
+    for (const auto &row : languages) {
+        if (code.empty() || (code != row[0] && code != row[1] && code != row[2])) continue;
+        for (const char *alias : row)
+            if (*alias && code != alias) out += std::string(",") + alias;
+    }
+    return out;
+}
+
+bool sameLanguage(const std::string &a, const std::string &b) {
+    if (a.empty() || b.empty()) return false;
+    const auto primary = b.substr(0, b.find('-')); // "vi-VN" -> "vi"
+    return ("," + languageAliases(a) + ",").find("," + primary + ",") != std::string::npos;
+}
+
+std::string formatTime(double seconds) {
+    const int s = seconds > 0 ? int(seconds) : 0;
+    char out[32];
+    if (s >= 3600)
+        std::snprintf(out, sizeof out, "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60);
+    else
+        std::snprintf(out, sizeof out, "%d:%02d", s / 60, s % 60);
+    return out;
+}
+
+} // namespace pp

@@ -1,0 +1,51 @@
+# A tag vX.Y.Z builds nxflix.nro and publishes it as a release, which installed
+# copies then update to. Run by hand, it only tests and builds.
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+
+      - name: Read the version and its notes
+        id: version
+        run: |
+          VERSION=0.0.0
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+            ./tools/release_notes.sh "$VERSION" > "$RUNNER_TEMP/notes.md"
+            cat "$RUNNER_TEMP/notes.md"
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Test
+        run: |
+          docker build -q -t nxflix-test -f docker/player-test.Dockerfile docker
+          docker run --rm --user "$(id -u):$(id -g)" -v "$PWD":/src nxflix-test make -C tests -j4 check
+
+      - name: Build
+        run: ./build.sh "APP_VERSION=${{ steps.version.outputs.version }}"
+
+      - name: Checksum
+        run: sha256sum nxflix.nro
+
+      - name: Publish
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" nxflix.nro --verify-tag \
+            --title "NXFlix ${{ steps.version.outputs.version }}" --notes-file "$RUNNER_TEMP/notes.md"

@@ -1,0 +1,128 @@
+"""Plays a stream shaped like a real recording: `python3 tests/long_segments.py BINARY`
+
+20-second fMP4 segments with a single key frame each, wrapped in PNG, and one
+variant per audio codec that all name the same video, in two sizes. FFmpeg cannot seek in such
+segments itself. The media is generated here, and served by the replica mode of
+tools/media_backend_mock.py. Needs ffmpeg.
+"""
+import collections
+import json
+import pathlib
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "tools"))
+import media_backend_mock  # noqa: E402
+
+AUDIO = [("aac", "eng", 440), ("aac", "vie", 880), ("ac3", "eng", 440), ("eac3", "vie", 880)]
+SECONDS = 80
+
+
+def generate(root):
+    hls = ["-f", "hls", "-hls_time", "20", "-hls_playlist_type", "vod", "-hls_segment_type", "fmp4"]
+    video = [["-f", "lavfi", "-i", f"testsrc2=s={size}:r=24:d={SECONDS}", "-c:v", "libx264", "-preset", "ultrafast",
+              "-bf", "2", "-g", "480", "-keyint_min", "480", "-sc_threshold", "0", "-pix_fmt", "yuv420p"]
+             for size in ("320x180", "640x360")]
+    jobs = video[:1]
+    jobs += [["-f", "lavfi", "-i", f"sine=f={tone}:r=48000:d={SECONDS}", "-ac", "2", "-c:a", codec]
+             for codec, _, tone in AUDIO]
+    jobs += video[1:]
+    running = []
+    for index, job in enumerate(jobs):
+        folder = root / f"t{index}"
+        folder.mkdir()
+        running.append(subprocess.Popen(["ffmpeg", "-v", "error", "-nostdin", *job, *hls, "index.m3u8"], cwd=folder))
+    if any([process.wait() for process in running]):
+        sys.exit("ffmpeg failed")
+
+    routes = {}
+
+    def add(path, name, kind, wrap=None):
+        routes[path] = {"file": name, "contentType": kind}
+        if wrap:
+            routes[path]["wrap"] = wrap
+
+    for index in range(len(jobs)):
+        playlist = (root / f"t{index}/index.m3u8").read_text().replace('URI="', f'URI="/apng/t{index}/')
+        lines = [line if line.startswith("#") or not line else f"/apng/t{index}/{line}" for line in playlist.split("\n")]
+        (root / f"t{index}.m3u8").write_text("\n".join(lines))
+        add(f"/api/hls/m/t{index}.m3u8", f"t{index}.m3u8", media_backend_mock.HLS_TYPE)
+        for file in (root / f"t{index}").iterdir():
+            if file.suffix != ".m3u8":
+                add(f"/apng/t{index}/{file.name}", f"t{index}/{file.name}", "image/png", "rawa")
+    master = ["#EXTM3U"]
+    for index, (codec, language, _) in enumerate(AUDIO, 1):
+        master.append(f'#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="{codec}",NAME="{language}",LANGUAGE="{language}",URI="t{index}.m3u8"')
+    for index, language in enumerate(("vie", "eng")):
+        master.append(f'#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="s",NAME="{language}",LANGUAGE="{language}",URI="s{index}.m3u8"')
+        (root / f"s{index}.m3u8").write_text(f"#EXTM3U\n#EXTINF:{SECONDS},\n/s{index}.vtt\n#EXT-X-ENDLIST\n")
+        (root / f"s{index}.vtt").write_text(f"WEBVTT\n\n00:00.000 --> 01:20.000\n{language}\n")
+        add(f"/api/hls/m/s{index}.m3u8", f"s{index}.m3u8", media_backend_mock.HLS_TYPE)
+        add(f"/s{index}.vtt", f"s{index}.vtt", "text/vtt")
+    for codec in ("aac", "ac3", "eac3"):
+        master += [f'#EXT-X-STREAM-INF:BANDWIDTH=5000000,RESOLUTION=320x180,AUDIO="{codec}"', "t0.m3u8"]
+        master += [f'#EXT-X-STREAM-INF:BANDWIDTH=9000000,RESOLUTION=640x360,AUDIO="{codec}"', "t5.m3u8"]
+    (root / "master.m3u8").write_text("\n".join(master) + "\n")
+    add("/api/hls/m/master.m3u8", "master.m3u8", media_backend_mock.HLS_TYPE)
+    # The same film with as many tracks as some have
+    many = ["#EXTM3U"]
+    for index in range(62):
+        language = {40: "eng", 50: "vie"}.get(index, f"q{chr(97 + index // 26)}{chr(97 + index % 26)}")
+        source = 1 + index % 2
+        name = "Twin" if index in (5, 6) else f"Audio {index}"
+        many.append(f'#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="{name}",LANGUAGE="{language}",URI="a{index}.m3u8"')
+        (root / f"a{index}.m3u8").write_text((root / f"t{source}.m3u8").read_text().replace(f"/t{source}/", f"/a{index}/"))
+        add(f"/api/hls/many/a{index}.m3u8", f"a{index}.m3u8", media_backend_mock.HLS_TYPE)
+        for file in (root / f"t{source}").iterdir():
+            if file.suffix != ".m3u8":
+                add(f"/apng/a{index}/{file.name}", f"t{source}/{file.name}", "image/png", "rawa")
+    for index in range(66):
+        language = {30: "eng", 60: "vie"}.get(index, f"q{chr(97 + index // 26)}{chr(97 + index % 26)}")
+        many.append(f'#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="s",NAME="Text {index}",LANGUAGE="{language}",URI="s{index}.m3u8"')
+        (root / f"w{index}.m3u8").write_text(f"#EXTM3U\n#EXTINF:{SECONDS},\n/w{index}.vtt\n#EXT-X-ENDLIST\n")
+        (root / f"w{index}.vtt").write_text(f"WEBVTT\n\n00:00.000 --> 01:20.000\ntext {index}\n")
+        add(f"/api/hls/many/s{index}.m3u8", f"w{index}.m3u8", media_backend_mock.HLS_TYPE)
+        if index != 9:  # a missing file
+            add(f"/w{index}.vtt", f"w{index}.vtt", "text/vtt")
+    many += ['#EXT-X-STREAM-INF:BANDWIDTH=5000000,RESOLUTION=320x180,AUDIO="a",SUBTITLES="s"', "t0.m3u8"]
+    (root / "many.m3u8").write_text("\n".join(many) + "\n")
+    add("/api/hls/many/master.m3u8", "many.m3u8", media_backend_mock.HLS_TYPE)
+    add("/api/hls/many/t0.m3u8", "t0.m3u8", media_backend_mock.HLS_TYPE)
+    (root / "watch_many.json").write_text(json.dumps(
+        {"movie": {"slug": "many", "title": "Many", "mediaType": "movie"}, "sources": [{"url": "/api/hls/many/master.m3u8"}]}))
+    for path in ("/api/watch/many", "/api/title/many"):
+        add(path, "watch_many.json", "application/json")
+    movie = {"slug": "m", "title": "Long", "mediaType": "movie"}
+    (root / "watch.json").write_text(json.dumps({"movie": movie, "sources": [{"url": "/api/hls/m/master.m3u8"}]}))
+    (root / "home.json").write_text(json.dumps({"top": [movie, {"slug": "many", "title": "Many", "mediaType": "movie"}]}))
+    for path in ("/api/watch/m", "/api/title/m"):
+        add(path, "watch.json", "application/json")
+    add("/api/home", "home.json", "application/json")
+    (root / "replica.json").write_text(json.dumps({"routes": routes}))
+
+
+with tempfile.TemporaryDirectory() as folder:
+    generate(pathlib.Path(folder))
+    server = media_backend_mock.make_server("127.0.0.1", 0, quiet=True, replica=folder)
+    requests = collections.Counter()
+    reply = server.RequestHandlerClass.ranged_reply
+
+    def count(handler, *args):
+        requests[handler.path] += 1
+        if "many" in sys.argv[1]:
+            time.sleep(0.04)  # a round trip over Wi-Fi
+        return reply(handler, *args)
+
+    server.RequestHandlerClass.ranged_reply = count
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    code = subprocess.run([sys.argv[1], f"http://127.0.0.1:{server.server_port}", folder], timeout=100).returncode
+    unwanted = [path for path in requests if path.startswith(("/apng/t3/", "/apng/t4/"))]
+    if "many" in sys.argv[1]:
+        print(f"requests to the server: {sum(requests.values())}")
+    if unwanted:
+        print("FAIL: fetched audio of other variants:", unwanted)
+        code = code or 1
+sys.exit(code)

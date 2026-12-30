@@ -1,0 +1,3 @@
+# Scripts and Makefiles run inside Linux containers.
+* text=auto eol=lf
+*.ttf binary
