@@ -256,6 +256,18 @@ void playTriangle(float x, float y, float size, float direction, ImU32 back, ImU
 }
 } // namespace
 
+void listSign(float x, float y, float size, bool listed, ImU32 color) {
+    const float r = size / 2;
+    if (listed) {
+        list->PathLineTo(at(x - r, y));
+        list->PathLineTo(at(x - r * 0.25f, y + r * 0.7f));
+        list->PathLineTo(at(x + r, y - r * 0.7f));
+        list->PathStroke(color, 0, 3 * scale);
+    } else {
+        rect(x - r, y - 1.5f, size, 3, color);
+        rect(x - 1.5f, y - r, 3, size, color);
+    }
+}
 void playSign(float x, float y, float size, ImU32 color) { playTriangle(x + size * 0.5f, y, size, 1, color, color); }
 
 void logo(float x, float y, float size, float progress, float alpha) {

@@ -3,6 +3,18 @@
 The section of a version becomes its release notes, and the app shows it after
 updating.
 
+## 1.1.0
+
+- "Continue watching" on Home, with your place in each title: A plays at once
+- The next episode starts by itself; Y skips the end of the one before
+- After three episodes without a button pressed, asks whether you are still watching
+- ↓ during an episode lists the others
+- "My list" on Home: add titles with X on a poster, or beside Play
+- X on a poster offers details, starting over and removal
+- With subtitles off, going back a little shows them for what you missed
+- Audio and subtitles you pick stay for the next episodes
+- Fixed: changing the audio near the end of a film could stop it
+
 ## 1.0.1
 
 Faster and smoother; nothing looks different.

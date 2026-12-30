@@ -95,9 +95,43 @@ def generate(root):
         {"movie": {"slug": "many", "title": "Many", "mediaType": "movie"}, "sources": [{"url": "/api/hls/many/master.m3u8"}]}))
     for path in ("/api/watch/many", "/api/title/many"):
         add(path, "watch_many.json", "application/json")
+    # A series of four-second episodes with the tracks in another order each time
+    short = root / "short"
+    short.mkdir()
+    make = ["ffmpeg", "-v", "error", "-nostdin"]
+    encode = ["-t", "4", *hls[:2], "-hls_time", "2", "-hls_playlist_type", "vod"]
+    subprocess.run([*make, "-f", "lavfi", "-i", "testsrc2=s=320x180:r=24", "-c:v", "libx264", "-preset", "ultrafast",
+                    "-g", "48", "-pix_fmt", "yuv420p", *encode, "v.m3u8"], cwd=short, check=True)
+    subprocess.run([*make, "-f", "lavfi", "-i", "sine=f=440:r=48000", "-ac", "2", "-c:a", "aac", *encode, "a.m3u8"],
+                   cwd=short, check=True)
+    for file in short.iterdir():
+        if file.suffix != ".m3u8":
+            add(f"/short/{file.name}", f"short/{file.name}", "video/mp2t")
+    for kind in "va":
+        lines = (short / f"{kind}.m3u8").read_text().split("\n")
+        (root / f"{kind}.m3u8").write_text("\n".join(x if x.startswith("#") or not x else f"/short/{x}" for x in lines))
+    episodes = []
+    for number in range(1, 7):
+        languages = ["eng", "vie"] if number % 2 else ["vie", "eng"]
+        master = ["#EXTM3U"]
+        for index, language in enumerate(languages):
+            master.append(f'#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="{language}",LANGUAGE="{language}",URI="a{index}.m3u8"')
+            master.append(f'#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="s",NAME="{language}",LANGUAGE="{language}",URI="s-{language}.m3u8"')
+            add(f"/api/hls/e{number}/a{index}.m3u8", "a.m3u8", media_backend_mock.HLS_TYPE)
+            add(f"/api/hls/e{number}/s-{language}.m3u8", f"s{int(language == 'eng')}.m3u8", media_backend_mock.HLS_TYPE)
+        master += ['#EXT-X-STREAM-INF:BANDWIDTH=1000000,RESOLUTION=320x180,AUDIO="a",SUBTITLES="s"', "v.m3u8"]
+        (root / f"e{number}.m3u8").write_text("\n".join(master) + "\n")
+        add(f"/api/hls/e{number}/master.m3u8", f"e{number}.m3u8", media_backend_mock.HLS_TYPE)
+        add(f"/api/hls/e{number}/v.m3u8", "v.m3u8", media_backend_mock.HLS_TYPE)
+        episodes.append({"season": 1 + number // 6, "episode": number % 6 or 1, "title": f"Part {number}",
+                         "sources": [{"url": f"/api/hls/e{number}/master.m3u8"}]})
+    series = {"slug": "s", "title": "Short", "mediaType": "tv", "epCount": 6}
+    (root / "watch_s.json").write_text(json.dumps({"movie": series, "episodes": episodes}))
+    for path in ("/api/watch/s", "/api/title/s"):
+        add(path, "watch_s.json", "application/json")
     movie = {"slug": "m", "title": "Long", "mediaType": "movie"}
     (root / "watch.json").write_text(json.dumps({"movie": movie, "sources": [{"url": "/api/hls/m/master.m3u8"}]}))
-    (root / "home.json").write_text(json.dumps({"top": [movie, {"slug": "many", "title": "Many", "mediaType": "movie"}]}))
+    (root / "home.json").write_text(json.dumps({"top": [movie, {"slug": "many", "title": "Many", "mediaType": "movie"}, series]}))
     for path in ("/api/watch/m", "/api/title/m"):
         add(path, "watch.json", "application/json")
     add("/api/home", "home.json", "application/json")
@@ -118,7 +152,7 @@ with tempfile.TemporaryDirectory() as folder:
 
     server.RequestHandlerClass.ranged_reply = count
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    code = subprocess.run([sys.argv[1], f"http://127.0.0.1:{server.server_port}", folder], timeout=100).returncode
+    code = subprocess.run([sys.argv[1], f"http://127.0.0.1:{server.server_port}", folder], timeout=200).returncode
     unwanted = [path for path in requests if path.startswith(("/apng/t3/", "/apng/t4/"))]
     if "many" in sys.argv[1]:
         print(f"requests to the server: {sum(requests.values())}")

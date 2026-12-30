@@ -37,6 +37,7 @@ namespace {
 constexpr const char *configPath = "/switch/nxflix/config.json";
 constexpr const char *settingsPath = "/switch/nxflix/settings.json";
 constexpr const char *historyPath = "/switch/nxflix/history.json";
+constexpr const char *listPath = "/switch/nxflix/mylist.json";
 constexpr const char *updatePath = "/switch/nxflix/update.json"; // until its notes have been read
 constexpr const char *releaseApi = "https://api.github.com/repos/LiusDev/nxflix/releases/latest";
 constexpr const char *version = NXFLIX_VERSION; // 0.0.0 = not a release, so never updated
@@ -94,10 +95,10 @@ private:
 
 // Writing to the SD card can take longer than a frame, and the place in a film is
 // saved while it plays, so another thread does it.
-class HistoryWriter {
+class Writer {
 public:
-    HistoryWriter() : thread_([this] { work(); }) {}
-    ~HistoryWriter() { // writes what is left
+    Writer() : thread_([this] { work(); }) {}
+    ~Writer() { // writes what is left
         {
             std::lock_guard lock(mutex_);
             stop_ = true;
@@ -108,7 +109,14 @@ public:
     void write(const pp::History &history) {
         {
             std::lock_guard lock(mutex_);
-            next_ = history;
+            history_ = history;
+        }
+        wake_.notify_one();
+    }
+    void write(const pp::MyList &list) {
+        {
+            std::lock_guard lock(mutex_);
+            list_ = list;
         }
         wake_.notify_one();
     }
@@ -117,18 +125,21 @@ private:
     void work() {
         std::unique_lock lock(mutex_);
         while (true) {
-            wake_.wait(lock, [&] { return stop_ || next_; });
-            if (!next_) return;
-            const auto history = *std::exchange(next_, std::nullopt);
+            wake_.wait(lock, [&] { return stop_ || history_ || list_; });
+            if (!history_ && !list_) return;
+            const auto history = std::exchange(history_, std::nullopt);
+            const auto list = std::exchange(list_, std::nullopt);
             lock.unlock();
-            if (!history.save(historyPath)) std::fprintf(stderr, "cannot write %s\n", historyPath);
+            if (history && !history->save(historyPath)) std::fprintf(stderr, "cannot write %s\n", historyPath);
+            if (list && !list->save(listPath)) std::fprintf(stderr, "cannot write %s\n", listPath);
             lock.lock();
         }
     }
 
     std::mutex mutex_;
     std::condition_variable wake_;
-    std::optional<pp::History> next_;
+    std::optional<pp::History> history_;
+    std::optional<pp::MyList> list_;
     bool stop_ = false;
     std::thread thread_; // last: it uses the others
 };
@@ -255,7 +266,7 @@ bool runApp(pp::Renderer &renderer, pp::Config config, bool fullMemory, ExitGuar
         &renderer, [](pp::Renderer *r) { r->detachPlayer(); });
     {
         const pp::ShutdownStep appClosed{"exit: app closed"};
-        HistoryWriter historyWriter; // outlives the app, which saves as it closes
+        Writer writer; // outlives the app, which saves as it closes
         pp::App::Hooks hooks{askSearchText, [&] {
                          return renderer.height() == 1080 ? config.maxHeightDocked : config.maxHeightHandheld;
                      },
@@ -264,11 +275,12 @@ bool runApp(pp::Renderer &renderer, pp::Config config, bool fullMemory, ExitGuar
                              std::fprintf(stderr, "cannot write %s\n", settingsPath);
                      },
                      [&](const pp::History &history) {
-                         historyWriter.write(history);
+                         writer.write(history);
                      }};
+        hooks.saveList = [&](const pp::MyList &list) { writer.write(list); };
         addUpdates(hooks, github, appPath);
         pp::App app(*provider, player, std::move(hooks),
-                    settings, &images, pp::History::load(historyPath));
+                    settings, &images, pp::History::load(historyPath), pp::MyList::load(listPath));
         bool keepAwake = false;
         while (appletMainLoop() && !app.exitRequested()) {
             renderer.updateSize();
@@ -282,7 +294,7 @@ bool runApp(pp::Renderer &renderer, pp::Config config, bool fullMemory, ExitGuar
             if (!playing) renderer.forgetVideo();
             renderer.present(playing);
 
-            const bool awake = playing && !player.status().paused;
+            const bool awake = app.keepAwake();
             if (awake != keepAwake) appletSetMediaPlaybackState(keepAwake = awake);
         }
         pp::crashStage("exit: asked");

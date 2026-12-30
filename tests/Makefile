@@ -37,7 +37,7 @@ LINUX_LINK = $(CXX) $(CXXFLAGS) $^ -Wl,--wrap=connect,--wrap=getaddrinfo,--wrap=
 #   make -C tests shots SERVER=http://192.168.1.20:8091 SHOTS=/some/directory
 shots: $(OUT)/ui_shots
 	cd $(ROOT) && $(OUT:$(ROOT)/%=%)/ui_shots $(SERVER) $(SHOTS)
-playback: play_test_player play_test_ui play_backend play_backend_ui play_requests play_long_segments play_playback_ui play_many
+playback: play_test_player play_test_ui play_backend play_backend_ui play_requests play_long_segments play_playback_ui play_many play_series_ui
 play_backend: $(OUT)/test_backend_player
 	cd $(ROOT) && python3 tests/run_integration.py --backend $(OUT:$(ROOT)/%=%)/test_backend_player
 play_backend_ui: $(OUT)/test_backend_ui
@@ -48,6 +48,8 @@ play_long_segments: $(OUT)/test_long_segments
 	cd $(ROOT) && python3 tests/long_segments.py $(OUT:$(ROOT)/%=%)/test_long_segments
 play_playback_ui: $(OUT)/test_playback_ui
 	cd $(ROOT) && python3 tests/long_segments.py $(OUT:$(ROOT)/%=%)/test_playback_ui
+play_series_ui: $(OUT)/test_series_ui
+	cd $(ROOT) && python3 tests/long_segments.py $(OUT:$(ROOT)/%=%)/test_series_ui
 play_requests: $(OUT)/bench_backend
 	cd $(ROOT) && python3 tests/bench.py $(OUT:$(ROOT)/%=%)/bench_backend 1
 bench: $(OUT)/bench_backend
@@ -61,7 +63,7 @@ $(OUT)/test_ui: $(OUT)/test_ui.o $(UI) $(IMGUI) $(LINUX)
 	$(LINUX_LINK)
 $(OUT)/test_backend_player $(OUT)/test_long_segments $(OUT)/test_many_tracks $(OUT)/bench_backend: $(OUT)/%: $(OUT)/%.o $(OUT)/hls_proxy.o $(filter-out %network_guard.o,$(LINUX))
 	$(CXX) $(CXXFLAGS) $^ -lmpv -lcurl $(JPEG) -pthread -o $@
-$(OUT)/test_backend_ui $(OUT)/test_playback_ui: $(OUT)/%: $(OUT)/%.o $(OUT)/hls_proxy.o $(UI) $(IMGUI) $(filter-out %network_guard.o,$(LINUX))
+$(OUT)/test_backend_ui $(OUT)/test_playback_ui $(OUT)/test_series_ui: $(OUT)/%: $(OUT)/%.o $(OUT)/hls_proxy.o $(UI) $(IMGUI) $(filter-out %network_guard.o,$(LINUX))
 	$(CXX) $(CXXFLAGS) $^ -lmpv -lcurl $(JPEG) -pthread -o $@
 $(OUT)/ui_shots: $(OUT)/ui_shots.o $(OUT)/hls_proxy.o $(UI) $(IMGUI) $(filter-out %network_guard.o,$(LINUX))
 	$(CXX) $(CXXFLAGS) $^ -lmpv -lcurl $(JPEG) -pthread -o $@

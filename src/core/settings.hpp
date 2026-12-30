@@ -11,6 +11,8 @@ struct Settings {
     bool subtitles = true;     // whether a title starts with them
     std::string audioLanguage, subtitleLanguage; // like those in config.json
     bool autoUpdate = true;
+    bool autoNext = true;        // the next episode follows by itself
+    bool replaySubtitles = true; // for a moment after going back, when they are off
 };
 
 Settings loadSettings(const std::string &path, const Settings &defaults = {}); // the defaults if missing or damaged

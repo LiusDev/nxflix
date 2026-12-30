@@ -27,6 +27,8 @@ Settings loadSettings(const std::string &path, const Settings &defaults) {
     };
     flag("subtitles", out.subtitles);
     flag("autoUpdate", out.autoUpdate);
+    flag("autoNext", out.autoNext);
+    flag("replaySubtitles", out.replaySubtitles);
     auto language = [&](const char *key, std::string &value) {
         const auto found = json.find(key);
         if (found == json.end() || !found->is_string()) return;
@@ -42,7 +44,9 @@ Settings loadSettings(const std::string &path, const Settings &defaults) {
 bool saveSettings(const std::string &path, const Settings &settings, const Settings &defaults) {
     nlohmann::json json{{"subtitlePercent", settings.subtitlePercent},
                         {"dockedHeight", settings.dockedHeight},
-                        {"subtitles", settings.subtitles}};
+                        {"subtitles", settings.subtitles},
+                        {"autoNext", settings.autoNext},
+                        {"replaySubtitles", settings.replaySubtitles}};
     if (settings.audioLanguage != defaults.audioLanguage) json["audioLanguage"] = settings.audioLanguage;
     if (settings.subtitleLanguage != defaults.subtitleLanguage) json["subtitleLanguage"] = settings.subtitleLanguage;
     if (settings.autoUpdate != defaults.autoUpdate) json["autoUpdate"] = settings.autoUpdate;

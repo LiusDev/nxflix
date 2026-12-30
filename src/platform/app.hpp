@@ -11,6 +11,7 @@
 #include "../core/async_job.hpp"
 #include "../core/catalog.hpp"
 #include "../core/history.hpp"
+#include "../core/my_list.hpp"
 #include "../core/playback_session.hpp"
 #include "../core/provider.hpp"
 #include "../core/settings.hpp"
@@ -49,11 +50,12 @@ public:
         std::optional<UpdateRecord> news = {}; // shown once, after an update
         std::function<void()> newsSeen = {};
         std::string version = {};
+        std::function<void(const MyList &)> saveList = {};
     };
 
     // Without `images`, titles are shown on plain tiles.
     App(IMediaProvider &provider, MpvPlayer &player, Hooks hooks, Settings settings = {}, ImageCache *images = nullptr,
-        History history = {});
+        History history = {}, MyList list = {});
     ~App(); // keeps the place in the title that is playing
 
     // Call between ImGui::NewFrame() and ImGui::Render().
@@ -62,6 +64,7 @@ public:
     bool exitRequested() const { return exit_; }
     bool updateReady() const { return updateReady_; } // downloaded; install it after the exit
     PlaybackSession::State playback() const { return session_.state(); }
+    bool keepAwake() const; // the user watches without touching a button
 
 private:
     enum class Tab { Home, Movies, Series, Genres };
@@ -87,9 +90,11 @@ private:
         MediaDetails media; // only the summary until loaded
         bool loaded = false;
         std::string error;
+        double failedAt = 0;
         int season = 0, row = 0; // indexes into seasonsOf() and detailRows()
         float scroll = 0;
         Shelf episodes, related;
+        int button = 0; // in the Play row
         std::string lastEpisode; // the episode last played
     };
     enum class DetailRow { Play, Seasons, Episodes, Related };
@@ -102,6 +107,15 @@ private:
     void loadGrid(Grid &grid, bool restart);
     void showTab(Tab tab);
     void loadGenreShelf(); // the next one on Home, when the focus comes near
+    void updateOwnRows();  // "Continue watching" and "My list", first on Home
+    const History::Going *goingInFocus() const; // on Home, if it is on screen
+    void resume(const History::Going &going, bool fromStart);
+    void toggleList(const MediaSummary &title);
+    void refreshSaved();
+    static void pointAt(Details &details, const std::string &episode);
+    static bool canPlay(const Details &details) {
+        return details.media.summary.type != MediaType::Series || !details.media.episodes.empty();
+    }
     bool searchButton(); // false = cancelled at the system keyboard
     bool search();       // likewise; shows all results
     void showResults(const std::string &query);
@@ -128,6 +142,15 @@ private:
     void updatePlayback(unsigned pressed, unsigned held);
     void updateSeek(unsigned pressed, unsigned held);
     void updateOptions(unsigned pressed, unsigned held);
+    void updateEpisodes(unsigned pressed);
+    unsigned repeated(unsigned pressed, unsigned held);
+    void playbackEnded();
+    void updateUpNext(unsigned pressed);
+    const Episode *nextInCredits() const; // while the end of an episode plays
+    bool hasEpisodes() const; // to choose from while one plays
+    void playEpisode(const std::string &episode); // in place of the one that plays
+    void replaySubtitles(double from);
+    void endReplay();
     void followScreenHeight();
     void switchStream();
     void chooseAudio(const AudioTrackInfo &audio);
@@ -142,6 +165,10 @@ private:
         bool disabled = false; // shown, but cannot be chosen
     };
     std::vector<Option> options();
+    // What can be done with the title in focus on a shelf or in a grid.
+    void openMenu(const MediaSummary &title, const History::Going *going, std::function<void()> reload);
+    void updateMenu(unsigned pressed);
+    void drawMenu();
 
     // One line of the settings page.
     struct Setting {
@@ -157,8 +184,9 @@ private:
     void drawSplash();
     bool splashDone();
     void drawBackdrop(const MediaSummary *title, float x, float y, float w, float h, float end, float strength);
-    void drawCard(const MediaSummary &title, float x, float y, float w, bool focused);
-    void drawShelf(const std::string &heading, const std::vector<MediaSummary> &items, Shelf &shelf, float y, bool focused, bool ranked = false);
+    void drawCard(const MediaSummary &title, float x, float y, float w, bool focused, const History::Going *going = nullptr);
+    void drawShelf(const std::string &heading, const std::vector<MediaSummary> &items, Shelf &shelf, float y, bool focused, bool ranked = false,
+                   const std::vector<History::Going> *going = nullptr);
     void drawTopBar();
     void drawBrowsing();
     void drawHome();
@@ -171,6 +199,8 @@ private:
     void drawOpening();
     void drawPlayback();
     void drawOptions();
+    void drawEpisodePanel();
+    void drawUpNext();
     void slide(float &value, float target) const; // moves smoothly, over some frames
 
     IMediaProvider &provider_;
@@ -228,6 +258,36 @@ private:
     std::string optionName_; // heading and label in focus: lines above come and go
     float optionScroll_ = 0;
     History history_;
+    MyList list_;
+    std::vector<History::Going> going_; // the first row on Home
+    bool ownRowsStale_ = false;
+    std::deque<std::string> refresh_; // saved titles to ask the server about
+    bool savedChanged_ = false;
+    struct Menu {
+        MediaSummary title;
+        std::vector<Option> lines;
+        int focus = 0;
+    };
+    std::optional<Menu> menu_;
+
+    bool episodesOpen_ = false; // the list on top of the film
+    // Shown between two episodes.
+    struct UpNext {
+        std::string episode;
+        double since = 0;
+        bool ask = false; // too many in a row: wait for the user
+    };
+    static constexpr double countdown = 8; // seconds
+    std::optional<UpNext> upNext_;
+    int unattended_ = 0; // episodes started by themselves since the last button
+    // Tracks picked by hand, for the other episodes of the title.
+    struct Picked {
+        std::string title;
+        std::optional<AudioTrackInfo> audio;
+        std::optional<SubtitleTrackInfo> subtitle; // id -1 = off
+    } picked_;
+    double replayUntil_ = -1; // subtitles are on for now, up to this place
+
     History::Place place_; // now, in what is playing
     double resumeAt_ = 0, placeSaved_ = 0;
     bool wasPlaying_ = false, wasPaused_ = false;
@@ -252,7 +312,7 @@ private:
     AsyncJob<HomePage> homeJob_;
     AsyncJob<std::vector<Genre>> genresJob_;
     AsyncJob<std::vector<MediaSummary>> genreShelfJob_, suggestJob_;
-    AsyncJob<MediaDetails> detailsJob_;
+    AsyncJob<MediaDetails> detailsJob_, refreshJob_;
     AsyncJob<PlaybackSource> playJob_;
     // What Play would start, resolved while the title's page is open. It uses
     // playJob_, so that the stream proxy never prepares two streams at a time.

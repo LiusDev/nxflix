@@ -169,6 +169,12 @@ long MpvPlayer::load(const PlaybackSource &source) {
     command(mpv_, {"set", "hls-bitrate", bitrate.c_str()});
     command(mpv_, {"set", "start", resume_.position > 0 ? std::to_string(resume_.position).c_str() : "none"});
 
+    // Before the file opens, since a change afterwards downloads audio twice.
+    auto languages = languageAliases(options_.audioLanguage);
+    if (resume_.audioLike && !resume_.audioLike->language.empty())
+        languages = languageAliases(resume_.audioLike->language) + (languages.empty() ? "" : "," + languages);
+    command(mpv_, {"set", "alang", languages.c_str()});
+
     // NXMP and wiliwili both use the asynchronous loadfile command on Switch.
     // In particular, do not request a node result from mpv_command_ret here:
     // the Switch libmpv build crashes in that path before issuing any HTTP
@@ -196,6 +202,7 @@ std::vector<PlayerEvent> MpvPlayer::poll() {
         case MPV_EVENT_START_FILE:
             current_ = long(static_cast<mpv_event_start_file *>(event->data)->playlist_entry_id);
             started_ = true;
+            status_ = {};
             // Undo the previous title's track choices. Not before now: mpv would
             // apply this to the previous title, which it may still be closing.
             selectAudio(resume_.audio);
@@ -254,6 +261,17 @@ void MpvPlayer::refreshTracks() {
     mpv_free_node_contents(&tracks);
 }
 
+// The track that is most like one of another file. Null if there is none.
+template <typename Track> static const Track *alike(const std::vector<Track> &tracks, const Track &wanted) {
+    const Track *best = nullptr;
+    for (const auto &t : tracks) {
+        if (t.language == wanted.language && t.title == wanted.title && !(t.language + t.title).empty()) return &t;
+        if (!best && (wanted.language.empty() ? t.id == wanted.id && t.language.empty() : sameLanguage(t.language, wanted.language)))
+            best = &t;
+    }
+    return best;
+}
+
 void MpvPlayer::chooseTracks() {
     refreshTracks();
     // The choice made at the start of the file may have come too late. And when
@@ -264,9 +282,15 @@ void MpvPlayer::chooseTracks() {
         if (!a.selected) selectAudio(a.id);
         break;
     }
+    if (resume_.audioLike && !resume_.audio && !oneOfManyAudio_)
+        if (const auto *a = alike(status_.audio, *resume_.audioLike); a && !a->selected) selectAudio(a->id);
     if (resume_.subtitle >= 0) {
         selectSubtitle(resume_.subtitle);
         return;
+    }
+    if (const auto &like = resume_.subtitleLike) {
+        if (like->id < 0) return selectSubtitle(0);
+        if (const auto *s = alike(status_.subtitles, *like)) return selectSubtitle(int(s - status_.subtitles.data()) + 1);
     }
     if (!showSubtitles_) return;
     // mpv has already chosen any embedded track in the preferred language.
@@ -372,6 +396,9 @@ void MpvPlayer::setLanguages(const std::string &audio, const std::string &subtit
 
 void MpvPlayer::selectAudio(int id) {
     command(mpv_, {"set", "aid", id > 0 ? std::to_string(id).c_str() : "auto"});
+    // With everything downloaded, FFmpeg has nothing more to give and mpv would
+    // take that for the end of the film. A seek makes it read again.
+    if (started_ && status_.duration > 0 && status_.bufferedUntil > status_.duration - 2) seekTo(status_.position);
 }
 
 void MpvPlayer::selectSubtitle(int number) {

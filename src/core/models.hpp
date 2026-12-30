@@ -47,6 +47,7 @@ struct HomeSection {
     std::string title;
     std::vector<MediaSummary> items;
     bool ranked = false; // the order is a ranking
+    enum class Own { No, Continue, List } own = Own::No; // rows the app adds itself
 };
 
 struct Genre {
@@ -93,6 +94,10 @@ struct ResumePoint {
     bool paused = false;
     int audio = 0;       // player track ids; 0 = choose by language
     int subtitle = -1;   // number in the subtitle menu, 0 = off, -1 = choose by language
+    // Chosen by hand in an earlier episode, which may number its tracks in
+    // another way. Used where the numbers above leave the choice open.
+    std::optional<AudioTrackInfo> audioLike;
+    std::optional<SubtitleTrackInfo> subtitleLike; // id -1 = off
 };
 
 // Everything the player needs, in absolute terms. It never sees API paths.

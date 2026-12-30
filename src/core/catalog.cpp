@@ -35,6 +35,11 @@ const Episode *findEpisode(const MediaDetails &details, const std::string &episo
     return nullptr;
 }
 
+const Episode *episodeAfter(const MediaDetails &details, const std::string &episodeId) {
+    const auto *episode = findEpisode(details, episodeId);
+    return episode && episode != &details.episodes.back() ? episode + 1 : nullptr;
+}
+
 std::vector<std::string> languageCodes() {
     std::vector<std::string> out;
     for (const auto &row : languages) out.push_back(row[1]);

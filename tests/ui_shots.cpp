@@ -146,6 +146,7 @@ int main(int argc, char **argv) {
     int screen = 720;
     App app(provider, player, App::Hooks{[] { return "ky uc"; }, [&] { return screen; }, {}}, {}, argc > 4 ? nullptr : &images); // "plain": without pictures
 
+    App *shown = &app;
     io.DisplaySize = ImVec2(height * 16 / 9, height);
     int number = 0, commands = 0, vertices = 0;
     double slowest = 0;
@@ -155,7 +156,7 @@ int main(int argc, char **argv) {
         io.DeltaTime = std::max(std::chrono::duration<float>(now - last).count(), 0.001f);
         last = now;
         ImGui::NewFrame();
-        app.frame(pressed, held | pressed);
+        shown->frame(pressed, held | pressed);
         ImGui::Render();
         slowest = std::max(slowest, std::chrono::duration<double>(std::chrono::steady_clock::now() - now).count());
         int count = 0;
@@ -289,6 +290,62 @@ int main(int argc, char **argv) {
     shot("resume-episode");
     std::printf("pictures loaded %d, most draw commands %d, vertices %d, slowest frame %.1f ms\n", textures.puts, commands,
                 vertices, slowest * 1000);
+    // Half a series and a few films watched, and some titles kept for later
+    {
+        History history;
+        MyList list;
+        const CancelFlag go{false};
+        const auto home = provider.getHome(go);
+        std::string series;
+        for (const auto &section : home.sections)
+            for (size_t i = 0; i < section.items.size() && i < 4; ++i) {
+                const auto details = provider.getTitle(section.items[i].id, go);
+                const auto &id = details.summary.id;
+                if (i % 2 && !list.has(id)) list.toggle(details.summary);
+                if (details.episodes.size() > 2) history.watched(series = id, {details.episodes[1].id, 500.0 + 300 * double(i), 2400}, "");
+                else if (details.episodes.empty()) history.watched(id, {"", 1000.0 + 900 * double(i), 6000}, "");
+                history.describe(details);
+            }
+        const auto details = provider.getTitle(series, go);
+        history.watched(series, {details.episodes[1].id, 20, 2400}, "");
+        Settings chosen;
+        chosen.subtitleLanguage = "vie";
+        App other(provider, player, App::Hooks{[] { return ""; }, [&] { return screen; }, {}}, chosen, &images, history, list);
+        shown = &other;
+        wait(5);
+        shot("own-rows");
+        press(ButtonX);
+        shot("menu");
+        press(ButtonB);
+        press(ButtonDown);
+        wait(1);
+        shot("my-list");
+        press(ButtonUp);
+        press(ButtonA);
+        for (int i = 0; i < 100 && other.playback() != PlaybackSession::State::Playing; ++i) wait(0.1);
+        wait(2);
+        press(ButtonDown);
+        wait(2);
+        shot("episodes-on-film");
+        press(ButtonB);
+        frame(ButtonR);
+        const auto &status = player.status();
+        for (int i = 0; i < 900 && status.position < status.duration - 30; ++i) {
+            frame(0, i % 90 < 80 ? 0u + ButtonR : 0u);
+        }
+        wait(2);
+        press(ButtonLeft);
+        for (int i = 0; i < 100; ++i) frame();
+        std::printf("near the end: %.0f of %.0f s\n", status.position, status.duration);
+        shot("credits");
+        for (int i = 0; i < 400 && other.playback() != PlaybackSession::State::Idle; ++i) wait(0.1);
+        wait(2.5);
+        shot("up-next");
+        press(ButtonB);
+        press(ButtonRight);
+        wait(1);
+        shot("details-list"); // the title's page
+    }
     // Updating, and what is new afterwards
     for (const bool news : {false, true}) {
         App::Hooks hooks{[] { return ""; }, [&] { return screen; }, {}};

@@ -21,6 +21,7 @@ struct Episodes {
 };
 Episodes episodesOf(const MediaDetails &details, int season);
 const Episode *findEpisode(const MediaDetails &details, const std::string &episodeId);
+const Episode *episodeAfter(const MediaDetails &details, const std::string &episodeId); // null after the last one
 
 // "vie" -> "vie,vi": the forms that streams use for one language.
 std::string languageAliases(const std::string &code);

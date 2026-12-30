@@ -18,7 +18,6 @@ using State = PlaybackSession::State;
 using namespace ui;
 
 constexpr float cardWidth = 138, cardHeight = 207, cardStep = 154; // posters on a shelf
-constexpr float shelfHeight = 304;                                 // heading, posters, titles
 constexpr float gridStep = 169.6f, gridCard = 150, gridRow = 273;
 
 std::string lasting(int seconds) {
@@ -26,6 +25,8 @@ std::string lasting(int seconds) {
     if (minutes < 60) return std::to_string(std::max(minutes, 1)) + "m";
     return std::to_string(minutes / 60) + "h" + (minutes % 60 ? " " + std::to_string(minutes % 60) + "m" : "");
 }
+
+std::string episodeName(int season, int number) { return "S" + std::to_string(season) + " E" + std::to_string(number); }
 
 std::string episodeCount(const MediaSummary &title) {
     if (!title.episodes) return "Series";
@@ -181,7 +182,7 @@ void App::drawBackdrop(const MediaSummary *title, float x, float y, float w, flo
     gradientY(x - 1, y, w + 2, 110, fade(solid, 0.75f), clear);
 }
 
-void App::drawCard(const MediaSummary &title, float x, float y, float w, bool focused) {
+void App::drawCard(const MediaSummary &title, float x, float y, float w, bool focused, const History::Going *going) {
     const float h = w * 1.5f, grow = focused ? w * 0.035f : 0;
     const float left = x - grow, top = y - grow * 1.5f, cw = w + 2 * grow, ch = h + 3 * grow;
     const auto picture = images_ ? images_->get(ImageKind::Poster, title.poster) : ImageCache::Picture{nullptr, 0, true};
@@ -191,12 +192,22 @@ void App::drawCard(const MediaSummary &title, float x, float y, float w, bool fo
         if (picture.failed) paragraph(Font::Body, left + 10, top + ch * 0.36f, cw - 20, 4, color::text, title.title, true);
     }
     if (picture.texture) image(picture.texture, left, top, cw, ch, shown, 8);
+    if (going) { // how far, and in which episode
+        gradientY(left, top + ch - 70, cw, 62, fade(color::background, 0), fade(color::background, 0.85f));
+        rect(left, top + ch - 8.5f, cw, 8.5f, fade(color::background, 0.85f), 8);
+        if (going->number || going->season)
+            text(Font::Small, left + 10, top + ch - 39, color::white, episodeName(going->season, going->number));
+        if (going->duration > 0) {
+            rect(left + 10, top + ch - 14, cw - 20, 4, fade(color::white, 0.35f), 2);
+            rect(left + 10, top + ch - 14, std::max(4.0f, (cw - 20) * float(going->position / going->duration)), 4, color::coral, 2);
+        }
+    }
     if (focused) outline(left - 3, top - 3, cw + 6, ch + 6, color::white, 3, 11);
     text(Font::Small, x, y + h + 10 + 1.5f * grow, focused ? color::white : color::dim, title.title, w);
 }
 
 void App::drawShelf(const std::string &heading, const std::vector<MediaSummary> &items, Shelf &shelf, float y,
-                    bool focused, bool ranked) {
+                    bool focused, bool ranked, const std::vector<History::Going> *going) {
     text(Font::Title, margin, y, focused ? color::white : color::dim, heading);
     // Scroll only as far as needed to keep the focus and its neighbour in view.
     const float inset = ranked ? 92 : 0, step = cardStep + inset; // room for the number
@@ -218,7 +229,7 @@ void App::drawShelf(const std::string &heading, const std::vector<MediaSummary> 
                     left += text(Font::Rank, left, middle(Font::Rank, y + 42 + cardHeight - 62),
                                  chosen ? color::text : IM_COL32(74, 79, 104, 255), std::string(1, digit)) - 16;
             }
-            drawCard(items[i], x, y + 42, cardWidth, chosen);
+            drawCard(items[i], x, y + 42, cardWidth, chosen, going ? &(*going)[i] : nullptr);
         }
     // Fetch the next ones ahead of the focus.
     if (images_ && focused)
@@ -243,7 +254,7 @@ void App::drawTopBar() {
         key(x + 6, 40, "R", 0.55f);
     }
     float right = width - margin;
-    for (const auto &[button, label] : {std::pair{"+", "Exit"}, std::pair{"-", "Settings"}, std::pair{"Y", "Search"}}) {
+    for (const auto &[button, label] : {std::pair{"+", "Exit"}, std::pair{"-", "Settings"}, std::pair{"Y", "Search"}, std::pair{"X", "More"}}) {
         right -= textWidth(Font::Body, label);
         text(Font::Body, right, middle(Font::Body, 40), color::text, label);
         key(right - 31, 40, button);
@@ -290,7 +301,18 @@ void App::drawHome() {
                 text(Font::Body, margin, y, color::dim, joined(focus->genres, 3), 560);
                 y += 34;
             }
-            paragraph(Font::Body, margin, y, 560, 4, color::text, focus->overview);
+            if (const auto *going = goingInFocus()) { // what A does
+                float x = margin + key(margin, y + 14, "A") + 8;
+                std::string line = going->position > 0 ? "Resume" : "Play";
+                if (going->number || going->season) line += "  " + episodeName(going->season, going->number);
+                x += text(Font::Body, x, middle(Font::Body, y + 14), color::white, line) + 18;
+                if (going->duration > 0)
+                    text(Font::Body, x, middle(Font::Body, y + 14), color::dim, lasting(int(going->duration - going->position)) + " left");
+                y += 40;
+                paragraph(Font::Body, margin, y, 560, 3, color::text, focus->overview);
+            } else {
+                paragraph(Font::Body, margin, y, 560, 4, color::text, focus->overview);
+            }
         }
         slide(homeScroll_, float(homeRow_) * shelfHeight);
         clip(0, 380, width, height - 380);
@@ -298,7 +320,7 @@ void App::drawHome() {
             const float y = 388 + float(i) * shelfHeight - homeScroll_;
             if (y > height || y < 380 - shelfHeight) continue;
             drawShelf((*sections)[i].title, (*sections)[i].items, homeShelves_[i], y, int(i) == homeRow_ && !barFocused_,
-                      (*sections)[i].ranked);
+                      (*sections)[i].ranked, (*sections)[i].own == HomeSection::Own::Continue ? &going_ : nullptr);
         }
         unclip();
         // Pictures of the next row, before it is needed
@@ -369,10 +391,10 @@ void App::drawGenres() {
 }
 
 void App::drawSettings() {
-    constexpr float left = 200, w = width - 2 * left, line = 60;
-    text(Font::Huge, left, 56, color::white, "Settings");
+    constexpr float left = 200, w = width - 2 * left, line = 51;
+    text(Font::Huge, left, 40, color::white, "Settings");
     const auto lines = settings();
-    float y = 138;
+    float y = 108;
     for (size_t i = 0; i < lines.size(); ++i, y += line) {
         const auto &setting = lines[i];
         const bool focused = int(i) == settingFocus_;
@@ -434,6 +456,26 @@ void App::drawSearch() {
     hints({{"A", onSuggestions_ ? "Open" : "Type"}, {"X", "Delete"}, {"Y", "Keyboard"}, {"B", "Close"}});
 }
 
+// What X offers for the title in focus.
+void App::drawMenu() {
+    constexpr float w = 460, line = 46, x = (width - w) / 2;
+    const float h = 92 + float(menu_->lines.size()) * line + 50, y = (height - h) / 2;
+    rect(0, 0, width, height, fade(color::background, 0.75f));
+    rect(x, y, w, h, color::panel, 16);
+    text(Font::Title, x + 32, y + 28, color::white, menu_->title.title, w - 64);
+    for (size_t i = 0; i < menu_->lines.size(); ++i) {
+        const float top = y + 78 + float(i) * line;
+        const bool focused = int(i) == menu_->focus;
+        if (focused) rect(x + 18, top, w - 36, line - 4, color::white, 8);
+        text(Font::Body, x + 32, middle(Font::Body, top + (line - 4) / 2), focused ? color::background : color::text, menu_->lines[i].label);
+    }
+    float hint = x + 32;
+    hint += key(hint, y + h - 32, "A") + 8;
+    hint += text(Font::Small, hint, middle(Font::Small, y + h - 32), color::text, "Choose") + 24;
+    hint += key(hint, y + h - 32, "B") + 8;
+    text(Font::Small, hint, middle(Font::Small, y + h - 32), color::text, "Close");
+}
+
 // --- One title ---
 
 void App::drawDetails() {
@@ -474,18 +516,32 @@ void App::drawDetails() {
     }
     for (const auto row : rows) {
         if (row == DetailRow::Play) {
+            const bool playable = canPlay(details);
             const auto id = episodeToPlay(details);
-            const auto *place = placeOf(id);
+            const auto *place = playable ? placeOf(id) : nullptr;
+            const bool onList = focused(row) && (details.button == 1 || !playable), onPlay = focused(row) && !onList;
             std::string label = place ? "Resume" : "Play";
             const auto episode = findEpisode(media, id);
-            if (episode) label += "  S" + std::to_string(episode->season) + " E" + std::to_string(episode->number);
-            const float w = textWidth(Font::Title, label) + 74;
-            const ImU32 ink = focused(row) ? color::background : color::white;
-            rect(margin, y, w, 48, focused(row) ? color::white : fade(color::white, 0.18f), 8);
-            playSign(margin + 28, y + 24, 17, ink);
-            text(Font::Title, margin + 50, middle(Font::Title, y + 24), ink, label);
+            if (episode) label += "  " + episodeName(episode->season, episode->number);
+            float x = margin;
+            if (playable) {
+                const float w = textWidth(Font::Title, label) + 74;
+                const ImU32 ink = onPlay ? color::background : color::white;
+                rect(x, y, w, 48, onPlay ? color::white : fade(color::white, 0.18f), 8);
+                playSign(x + 28, y + 24, 17, ink);
+                text(Font::Title, x + 50, middle(Font::Title, y + 24), ink, label);
+                x += w + 12;
+            }
+            const bool listed = list_.has(media.summary.id);
+            const std::string list = listed ? "On my list" : "My list";
+            const float w = textWidth(Font::Title, list) + 66;
+            const ImU32 ink = onList ? color::background : color::white;
+            rect(x, y, w, 48, onList ? color::white : fade(color::white, 0.18f), 8);
+            listSign(x + 28, y + 24, 16, listed, ink);
+            text(Font::Title, x + 46, middle(Font::Title, y + 24), ink, list);
+            x += w;
             if (place) {
-                float x = margin + w + 22;
+                x += 22;
                 rect(x, y + 22, 150, 4, fade(color::white, 0.25f), 2);
                 rect(x, y + 22, std::max(4.0f, 150 * float(place->position / place->duration)), 4, color::coral, 2);
                 x += 164;
@@ -557,6 +613,8 @@ void App::drawEpisodes(Details &details, const Episodes &episodes, float &y, boo
         }
         if (picture.texture) image(picture.texture, x, y, w, h, shown, 10);
         label(x + 10, y + 21, "E" + std::to_string(e.number), false);
+        const bool playing = session_.state() == State::Playing && e.id == place_.episode;
+        if (playing) label(x + w - 10, y + 21, "Playing", true);
         if (e.durationSeconds) label(x + w - 10, y + h - 21, lasting(e.durationSeconds), true);
         if (const auto *place = placeOf(e.id)) {
             rect(x + 10, y + h - 8, w - 20, 4, fade(color::white, 0.35f), 2);
@@ -659,7 +717,9 @@ void App::drawOpening() {
     }
     logo(640, 300, 44 + 3 * float(std::sin(now_ * 4)), 1);
     centered(Font::Title, 640, 372, color::white, title, 900);
-    centered(Font::Body, 640, 412, color::dim, "Opening...");
+    const auto *episode = findEpisode(opened_.back().media, place_.episode);
+    centered(Font::Body, 640, 412, color::dim,
+             episode ? episodeName(episode->season, episode->number) + (episode->title.empty() ? "" : "  " + episode->title) : "Opening...", 900);
     hints({{"B", "Cancel"}});
 }
 
@@ -682,32 +742,98 @@ void App::drawPlayback() {
                            (status.decoder.empty() || status.decoder == "no" ? "software" : status.decoder);
         text(Font::Small, width - margin - textWidth(Font::Small, codec), 40, fade(color::dim, alpha), codec);
 
-        const double position = seekTarget_ >= 0 ? seekTarget_ : status.position;
-        const float room = width - 2 * margin;
-        auto part = [&](double seconds) {
-            return status.duration > 0 ? room * float(std::clamp(seconds / status.duration, 0.0, 1.0)) : 0;
-        };
-        rect(margin, 634, room, 6, fade(color::white, 0.22f * alpha), 3);
-        if (part(status.bufferedUntil) > 6) rect(margin, 634, part(status.bufferedUntil), 6, fade(color::white, 0.3f * alpha), 3);
-        if (part(position) > 6) rect(margin, 634, part(position), 6, fade(color::coral, alpha), 3);
-        circle(margin + part(position), 637, seekTarget_ >= 0 ? 11 : 8, fade(color::white, alpha));
-        if (seekTarget_ >= 0) {
-            const float x = std::clamp(margin + part(position), margin + 40.0f, width - margin - 40.0f);
-            rect(x - 46, 580, 92, 36, fade(color::white, alpha), 8);
-            centered(Font::Title, x, middle(Font::Title, 598), fade(color::background, alpha), formatTime(position));
+        if (!episodesOpen_) {
+            const double position = seekTarget_ >= 0 ? seekTarget_ : status.position;
+            const float room = width - 2 * margin;
+            auto part = [&](double seconds) {
+                return status.duration > 0 ? room * float(std::clamp(seconds / status.duration, 0.0, 1.0)) : 0;
+            };
+            rect(margin, 634, room, 6, fade(color::white, 0.22f * alpha), 3);
+            if (part(status.bufferedUntil) > 6) rect(margin, 634, part(status.bufferedUntil), 6, fade(color::white, 0.3f * alpha), 3);
+            if (part(position) > 6) rect(margin, 634, part(position), 6, fade(color::coral, alpha), 3);
+            circle(margin + part(position), 637, seekTarget_ >= 0 ? 11 : 8, fade(color::white, alpha));
+            if (seekTarget_ >= 0) {
+                const float x = std::clamp(margin + part(position), margin + 40.0f, width - margin - 40.0f);
+                rect(x - 46, 580, 92, 36, fade(color::white, alpha), 8);
+                centered(Font::Title, x, middle(Font::Title, 598), fade(color::background, alpha), formatTime(position));
+            }
+            text(Font::Body, margin, 654, fade(color::white, alpha), formatTime(position));
+            const auto left = "-" + formatTime(std::max(status.duration - position, 0.0));
+            text(Font::Body, width - margin - textWidth(Font::Body, left), 654, fade(color::white, alpha), left);
         }
-        text(Font::Body, margin, 654, fade(color::white, alpha), formatTime(position));
-        const auto left = "-" + formatTime(std::max(status.duration - position, 0.0));
-        text(Font::Body, width - margin - textWidth(Font::Body, left), 654, fade(color::white, alpha), left);
-        if (!options_)
-            hints({{"A", status.paused ? "Play" : "Pause"}, {"\xE2\x86\x90 \xE2\x86\x92", "10 s"}, {"L R", "60 s"}, {"X", "Options"}, {"B", "Stop"}}, alpha);
+        if (!options_ && !episodesOpen_) {
+            Hints all{{"A", status.paused ? "Play" : "Pause"}, {"\xE2\x86\x90 \xE2\x86\x92", "10 s"}, {"L R", "60 s"}, {"X", "Options"}, {"B", "Stop"}};
+            if (hasEpisodes()) all.insert(all.end() - 2, {"\xE2\x86\x93", "Episodes"});
+            hints(all, alpha);
+        }
     }
-    if (status.paused && !status.buffering && !options_) {
+    if (const auto *next = options_ || episodesOpen_ ? nullptr : nextInCredits()) {
+        const auto label = "Next episode  " + episodeName(next->season, next->number);
+        const float w = textWidth(Font::Title, label) + 74, x = width - margin - w;
+        rect(x, 500, w, 52, fade(color::background, 0.88f), 10);
+        outline(x, 500, w, 52, fade(color::white, 0.35f), 1.5f, 10);
+        text(Font::Title, x + 16 + key(x + 16, 526, "Y") + 12, middle(Font::Title, 526), color::white, label);
+    }
+    if (status.paused && !status.buffering && !options_ && !episodesOpen_) {
         circle(640, 350, 46, fade(color::background, 0.6f));
         rect(623, 330, 12, 40, color::white, 3);
         rect(645, 330, 12, 40, color::white, 3);
     }
     if (options_) drawOptions();
+    else if (episodesOpen_) drawEpisodePanel();
+}
+
+void App::drawEpisodePanel() {
+    auto &details = opened_.back();
+    const auto seasons = seasonsOf(details.media);
+    gradientY(0, 200, width, 180, fade(color::background, 0), fade(color::background, 0.94f));
+    rect(0, 380, width, height - 380, fade(color::background, 0.94f));
+    const int season = seasons[size_t(details.season)];
+    text(Font::Title, margin, 372, color::white, seasons.size() > 1 ? "Season " + std::to_string(season) : "Episodes");
+    float y = 416;
+    drawEpisodes(details, episodesOf(details.media, season), y, true);
+    Hints all{{"A", "Play"}, {"B", "Close"}};
+    if (seasons.size() > 1) all.insert(all.begin() + 1, {"L R", "Season"});
+    hints(all);
+}
+
+// Between two episodes.
+void App::drawUpNext() {
+    background();
+    const auto &media = opened_.back().media;
+    const auto *episode = findEpisode(media, upNext_->episode);
+    if (!episode) return;
+    drawBackdrop(&media.summary, 240, 0, 1040, 585, 585, 0.6f);
+    constexpr float w = 480, h = 270, right = width - margin - w, top = 200;
+    const auto picture = images_ ? images_->get(ImageKind::Still, episode->still) : ImageCache::Picture{nullptr, 0, true};
+    rect(right, top, w, h, color::panel, 14);
+    if (picture.texture) image(picture.texture, right, top, w, h, appearing(now_, picture.since, 0.3f), 14);
+    else if (picture.failed) playSign(right + w / 2, top + h / 2, 44, fade(color::white, 0.35f));
+
+    constexpr float room = right - margin - 48;
+    float y = top - 6;
+    text(Font::Title, margin, y, color::dim, upNext_->ask ? "Are you still watching?" : "Up next");
+    y += 40;
+    y += paragraph(Font::Huge, margin, y, room, 2, color::white, media.summary.title) + 8;
+    auto name = episodeName(episode->season, episode->number);
+    if (!episode->title.empty()) name += "  \xC2\xB7  " + episode->title;
+    y += paragraph(Font::Title, margin, y, room, 1, color::text, name) + 10;
+    y += paragraph(Font::Body, margin, y, room, 3, color::dim, episode->overview) + 26;
+    y = std::max(y, top + h - 52);
+
+    const int left = std::max(1, int(std::ceil(countdown - (now_ - upNext_->since))));
+    const auto label = upNext_->ask ? std::string("Keep watching") : "Play in " + std::to_string(left);
+    const float bw = upNext_->ask ? 250 : 200;
+    rect(margin, y, bw, 52, color::white, 8);
+    if (!upNext_->ask) { // fills up as the time runs out
+        const float part = std::clamp(float((now_ - upNext_->since) / countdown), 0.0f, 1.0f);
+        clip(margin, y, bw * part, 52);
+        rect(margin, y, bw, 52, IM_COL32(176, 180, 196, 255), 8);
+        unclip();
+    }
+    playSign(margin + 30, y + 26, 18, color::background);
+    text(Font::Title, margin + 54, middle(Font::Title, y + 26), color::background, label);
+    hints({{"A", upNext_->ask ? "Keep watching" : "Play now"}, {"B", "Stop"}});
 }
 
 void App::drawOptions() {

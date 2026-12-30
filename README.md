@@ -14,7 +14,9 @@ far. See [Check on hardware](#check-on-hardware).
 
 - Home with a Top 10 and genre rows, Movies, Series, Genres, search with suggestions
 - H.264 and HEVC decoded in hardware; 1080p docked, 720p in the hand
-- Resumes the last 30 titles, a few seconds before where you stopped
+- "Continue watching" and "My list" on Home; resumes a few seconds before where you stopped
+- Plays the next episode by itself, and lists the episodes on top of the film
+- Subtitles for a moment when you go back to catch a line
 - Settings page, and audio, subtitle and quality menus during a film
 - [Updates itself](#updates) from GitHub releases
 
@@ -86,9 +88,9 @@ next start.
 |---|---|---|
 | A | Open / play | Pause |
 | B | Back | Stop (or cancel opening) |
-| ↑ ↓ | Move; ↑ from the top row reaches the tabs | |
-| X | Reload; on a title begun earlier: start over | Options: audio, subtitles, subtitle size, quality |
-| Y | Search | |
+| ↑ ↓ | Move; ↑ from the top row reaches the tabs | ↓ lists the episodes of a series |
+| X | More: details, My list, reload. On Play or an episode begun earlier: start over | Options: audio, subtitles, subtitle size, quality |
+| Y | Search | Next episode, while the last one's end plays |
 | ← → | Move; hold to go on | Seek 10 s; hold to go on |
 | L R | Change tab, or season | Seek 60 s; hold to go on |
 | − | Settings | |
@@ -110,6 +112,19 @@ when you let go. The lighter part of the bar is already downloaded, and goes on
 growing while paused. Playback starts, and restarts after a seek, with 6 s in
 hand.
 
+"Continue watching" and "My list" are the first rows on Home once they hold
+something. A in the first plays at once; X offers the title's page, starting over
+and removal, which keeps your place. "My list" holds 200 titles, added with X on a
+poster or the button beside Play, and is kept in `/switch/nxflix/mylist.json`. The
+rows show what is on the SD card, and the app asks the server for the first eight
+titles of each again shortly after the start.
+
+When an episode ends, the next one starts after 8 seconds; A starts it now and B
+stops. After three without a button pressed, the app asks whether you are still
+watching. Audio and subtitles picked by hand stay for the other episodes. If
+subtitles are off and you go back up to 30 s, they show until the film is where it
+was, if it has them in your language.
+
 The app remembers where you stopped in the last 30 titles, for a series in up to
 20 episodes each, in `/switch/nxflix/history.json`. Play then goes on 5 s earlier.
 It saves when a title stops or pauses, when the app closes, and once a minute.
@@ -125,8 +140,9 @@ and is kept in `settings.json`. In the hand 1080p is greyed out.
 ### Settings
 
 Press − outside a film to set the audio language, whether films start with
-subtitles and in which language, the subtitle size, the quality on the TV, and
-automatic updates, or to look for an update now. The page saves when you leave it,
+subtitles and in which language, the subtitle size, the quality on the TV,
+whether the next episode follows, subtitles after going back, and automatic
+updates, or to look for an update now. The page saves when you leave it,
 in `/switch/nxflix/settings.json`. Languages and `autoUpdate` come from
 `config.json` until you choose something else here; a choice made here then wins.
 Titles and descriptions follow the subtitle language, if the server has them in
@@ -187,8 +203,8 @@ EPISODE               {"season","episode","sources":[{"kind","url","label"}]}
 
 - `title` and `overview` are text, or an object keyed by language. The app shows
   `preferredSubtitleLanguage`, then English, then any other.
-- `api/watch` is asked for once the focus has rested on Play or an episode for
-  0.3 s, so a server that counts these requests counts more than were played.
+- `api/watch` is asked for once the focus has rested on Play, an episode or a
+  title in "Continue watching" for 0.3 s, so a server that counts these requests counts more than were played.
 - `poster` (2:3) and `backdrop` (16:9) are JPEG or PNG files, 480x720 and 960x540
   or so; larger ones only cost time. The address may be relative or a full
   `http://` or `https://` one, on any host; other hosts are not sent `apiKey`,
@@ -363,6 +379,8 @@ Menu's process, and the next app started there can crash.
 - [ ] Audio plays and stays in sync
 - [ ] Vietnamese subtitles render
 - [ ] Update from one release to the next: restart, notes, `nxflix.nro.bak`
+- [ ] An episode runs into the next, and the screen stays on between them
+- [ ] ↓ during an episode: pictures appear, and the film goes on without a stutter
 - [ ] Seek, track menu, stop, and starting another title
 - [ ] Dock and undock while playing and while paused: the overlay shows the new height
 - [ ] Sleep and wake; HOME → Close; Wi-Fi loss during playback
@@ -372,8 +390,7 @@ Menu's process, and the next app started there can crash.
 
 ## Limits
 
-No autoplay of the next episode. Chinese, Japanese and Korean
-text does not render in the UI or in subtitles.
+Chinese, Japanese and Korean text does not render in the UI or in subtitles.
 
 ## Layout
 

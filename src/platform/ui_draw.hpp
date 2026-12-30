@@ -15,6 +15,7 @@ enum class Font { Small, Body, Title, Huge, Rank }; // Rank has digits only
 bool loadFonts(const std::string &directory);
 
 constexpr float width = 1280, height = 720, margin = 56;
+constexpr float shelfHeight = 304; // heading, posters, titles
 
 namespace color {
 constexpr ImU32 background = IM_COL32(11, 12, 18, 255), panel = IM_COL32(28, 30, 41, 255),
@@ -56,6 +57,7 @@ void hints(const Hints &hints, float alpha = 1); // at the bottom right
 
 void spinner(float x, float y, float radius, double now);
 void playSign(float x, float y, float size, ImU32 color);
+void listSign(float x, float y, float size, bool listed, ImU32 color); // a plus, or a tick
 // Two play triangles that meet in an X. `progress` 0..1 flies them in.
 void logo(float x, float y, float size, float progress, float alpha = 1);
 
