@@ -7,8 +7,10 @@ or third-party Python packages are required.
 import argparse
 import copy
 import datetime
+import hashlib
 import json
 import pathlib
+import re
 import struct
 import subprocess
 import zlib
@@ -56,6 +58,25 @@ TITLE_STEMS = [
     ("Khu Vườn Máy", "Machine Garden"),
 ]
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+# A 1x1 WebP answered instead of a video segment when playback is refused. Only
+# its 72-byte size and image/webp MIME matter.
+PLACEHOLDER_WEBP = bytes.fromhex(
+    "524946464000000057454250565038580a00000010000000000000000000"
+    "414c504802000000000056503820180000003001009d012a010001000140"
+    "2625a400037000fefd366800")
+STREAM_PLAYLISTS = {
+    "v720": "v720.m3u8", "v": "v1080.m3u8",
+    "a0": "a0.m3u8", "a1": "a1.m3u8", "a2": "a2.m3u8", "a3": "a3.m3u8",
+}
+
+
+def opaque_token(label):
+    result = ""
+    counter = 0
+    while len(result) < 342:
+        result += hashlib.sha256(f"local-replica:{label}:{counter}".encode()).hexdigest()
+        counter += 1
+    return result[:342]
 
 
 def chunk(kind, payload):
@@ -184,19 +205,58 @@ def expand(root, count, video=None):
     media_url = movie_template["hlsUrl"]
     items = []
     duration = video_duration(video) if video else 0
-    extension = "jpg" if video else "png"
-    image_type = "image/jpeg" if video else "image/png"
+    reuse_artwork = (not video and
+                     (root / "assets" / "posters" / "local-story-001.jpg").is_file() and
+                     (root / "assets" / "backdrops" / "local-story-001.jpg").is_file())
+    extension = "jpg" if video or reuse_artwork else "png"
+    image_type = "image/jpeg" if video or reuse_artwork else "image/png"
     for route in list(manifest["routes"]):
-        if route.startswith(("/assets/posters/", "/assets/backdrops/")):
+        if route.startswith(("/assets/posters/", "/assets/backdrops/", "/tt/", "/api/hls/local-story-")):
             del manifest["routes"][route]
     image_headers = {
         "Access-Control-Allow-Origin": "*",
         "Cache-Control": "public, max-age=604800, immutable, no-transform",
     }
+    api_hls_headers = copy.deepcopy(
+        manifest["routes"]["/api/hls/sample-movie/master.m3u8"].get("headers", {}))
+
+    # Most streams use /apng/<token>, with the video in a PNG raWa chunk. A few
+    # series use /tt/<token>: "wrapped" ones carry the video after the PNG's
+    # IEND, "placeholder" ones answer a tiny WebP as when playback is refused.
+    placeholder_path = root / "media" / "placeholder.webp"
+    placeholder_path.parent.mkdir(parents=True, exist_ok=True)
+    placeholder_path.write_bytes(PLACEHOLDER_WEBP)
+    tt_headers = {
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Headers": "*",
+        "Access-Control-Allow-Methods": "GET, HEAD, OPTIONS",
+        "Access-Control-Max-Age": "86400",
+        "Cache-Control": "public, max-age=604800, s-maxage=604800, immutable, no-transform",
+        "x-content-type-options": "nosniff",
+    }
+    for variant in ("wrapped", "placeholder"):
+        (root / "playlists" / variant).mkdir(parents=True, exist_ok=True)
+        for filename in STREAM_PLAYLISTS.values():
+            def replace_segment(match):
+                source = manifest["routes"][match.group(0)]
+                new = "/tt/" + opaque_token(f"tt:{variant}:{match.group(0)}")
+                if variant == "wrapped":
+                    route = {**source, "contentType": "image/png", "wrap": "iend"}
+                else:
+                    route = {"file": "media/placeholder.webp", "contentType": "image/webp",
+                             "profile": "video"}
+                manifest["routes"][new] = {**route, "headers": tt_headers}
+                return new
+            rendered = re.sub(r"/apng/[0-9a-f]+", replace_segment,
+                              (root / "playlists" / filename).read_text())
+            if "#EXT-X-MAP:" not in rendered or "/tt/" not in rendered:
+                raise ValueError("playlist has no segment URIs: " + filename)
+            (root / "playlists" / variant / filename).write_text(rendered)
 
     for offset in range(count):
         number = offset + 1
         slug = f"local-story-{number:03d}"
+        tt_variant = {33: "wrapped", 66: "wrapped", 99: "placeholder"}.get(offset)
         vi_stem, en_stem = TITLE_STEMS[offset % len(TITLE_STEMS)]
         country, country_code, country_slug = COUNTRIES[offset % len(COUNTRIES)]
         # Two deliberately large categories exercise filtered pagination;
@@ -220,7 +280,7 @@ def expand(root, count, video=None):
             "countrySlug": country_slug,
             "createdAt": timestamp(offset),
             "genres": {"en": en_genres, "vi": vi_genres},
-            "hlsUrl": media_url,
+            "hlsUrl": (f"/api/hls/{slug}/master.m3u8" if tt_variant else media_url),
             "maxHeight": 1080,
             "maxRes": "1080p",
             "mediaType": "tv" if episodes else "movie",
@@ -246,6 +306,26 @@ def expand(root, count, video=None):
             "year": 1985 + offset % 42,
             "views": 1000 + offset * 7919,
         })
+        if tt_variant:
+            master_lines = []
+            for line in (root / "playlists" / "master.m3u8").read_text().splitlines():
+                line = re.sub(
+                    r"/api/hls/sample-movie/(v720|v|a0|a1|a2|a3)\.m3u8",
+                    lambda match: f"/api/hls/{slug}/{match.group(1)}.m3u8", line)
+                master_lines.append(line)
+            master_file = f"playlists/{tt_variant}/{slug}-master.m3u8"
+            (root / master_file).write_text("\n".join(master_lines) + "\n")
+            manifest["routes"][f"/api/hls/{slug}/master.m3u8"] = {
+                "file": master_file, "contentType": "application/vnd.apple.mpegurl",
+                "headers": api_hls_headers, "profile": "master",
+            }
+            for kind, filename in STREAM_PLAYLISTS.items():
+                manifest["routes"][f"/api/hls/{slug}/{kind}.m3u8"] = {
+                    "file": f"playlists/{tt_variant}/{filename}",
+                    "contentType": "application/vnd.apple.mpegurl",
+                    "headers": api_hls_headers,
+                    "profile": "videoPlaylist" if kind.startswith("v") else "audioPlaylist",
+                }
         if episodes:
             movie["epCount"] = len(episodes)
             if offset % 9 == 0:
@@ -262,7 +342,7 @@ def expand(root, count, video=None):
         if video:
             second = duration * (offset + 1) / (count + 1)
             write_video_pictures(video, second, poster_path, backdrop_path)
-        else:
+        elif not reuse_artwork:
             write_picture(poster_path, 480, 720, number)
             write_picture(backdrop_path, 960, 540, number + 1000)
         manifest["routes"][poster] = {

@@ -305,8 +305,21 @@ python3 tools/expand_replica_catalog.py --replica /absolute/path/to/backend-repl
 python3 tools/expand_replica_catalog.py --replica /absolute/path/to/backend-replica --video /path/to/video.mp4
 ```
 
-The generator adds `catalog.json` and reuses the existing HLS/APNG media rather
-than copying it for every title. With a catalog present, home/search support
+The generator adds `catalog.json` and reuses the existing HLS media rather than
+copying it for every title. The video is not encrypted: every segment is a PNG
+file carrying the original bytes, which the player cuts out. Three forms are
+generated:
+
+- `/apng/<token>`: video in a `raWa` chunk. Used by nearly every title.
+- `/tt/<token>`, playable: video after the PNG's `IEND`. Used by
+  `local-story-034` and `local-story-067`.
+- `/tt/<token>`, refused: a 72-byte `image/webp` without video, as answered when
+  playback is not authorized. Used by `local-story-100` to test error handling.
+
+Live sports are outside this catalog replica; they use external MPEG-DASH with
+ClearKey channels.
+
+With a catalog present, home/search support
 arbitrary `q` text, `page` (24 items per page), `genre`, `country` and `type`;
 `mediaType` is not a filter, matching the recorded API. Title/watch routes work
 for every generated slug. Series use the same summary, episode and related-item

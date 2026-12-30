@@ -219,10 +219,17 @@ class ExpandedCatalogTest(unittest.TestCase):
                       item("three", "Third Story", "tv")],
         }
         (root / "catalog.json").write_text(json.dumps(catalog, ensure_ascii=False))
+        (root / "placeholder.webp").write_bytes(b"RIFF" + b"\x00" * 68)
+        (root / "segment.m4s").write_bytes(b"video bytes")
         manifest = {
             "catalog": "catalog.json",
             "profiles": {},
-            "routes": {"/api/home": {"file": "unused.json", "headers": {"Cache-Control": "no-store"}}},
+            "routes": {
+                "/api/home": {"file": "unused.json", "headers": {"Cache-Control": "no-store"}},
+                "/tt/token": {"file": "placeholder.webp", "contentType": "image/webp",
+                              "headers": {"x-content-type-options": "nosniff"}},
+                "/tt/video": {"file": "segment.m4s", "contentType": "image/png", "wrap": "iend"},
+            },
         }
         (root / "replica.json").write_text(json.dumps(manifest))
         cls.root = root
@@ -303,6 +310,27 @@ class ExpandedCatalogTest(unittest.TestCase):
         self.assertEqual(sorted(item), ["mediaType", "poster", "slug", "title", "year"])
         self.assertEqual(item["poster"]["vi"], "http://art.example:8092/assets/one.png")
         self.assertEqual(self.get("/api/search/suggest?q=c")[1]["list"], [])
+
+    def test_placeholder_webp_get_range_and_head(self):
+        with urllib.request.urlopen(self.base + "/tt/token") as response:
+            self.assertEqual((response.status, response.headers["Content-Type"],
+                              response.headers["x-content-type-options"], len(response.read())),
+                             (200, "image/webp", "nosniff", 72))
+        request = urllib.request.Request(self.base + "/tt/token", headers={"Range": "bytes=0-9"})
+        with urllib.request.urlopen(request) as response:
+            self.assertEqual((response.status, response.headers["Content-Range"], len(response.read())),
+                             (206, "bytes 0-9/72", 10))
+        request = urllib.request.Request(self.base + "/tt/token", method="HEAD")
+        with urllib.request.urlopen(request) as response:
+            self.assertEqual((response.status, response.headers["Content-Length"]),
+                             (200, "72"))
+
+    def test_wrapped_segment_is_a_png_followed_by_video(self):
+        with urllib.request.urlopen(self.base + "/tt/video") as response:
+            body = response.read()
+            self.assertEqual(response.headers["Content-Type"], "image/png")
+        self.assertTrue(body.startswith(b"\x89PNG\r\n\x1a\n"))
+        self.assertEqual(body.split(b"IEND", 1)[1][4:], b"video bytes")
 
     def test_every_title_and_watch_route_uses_local_media(self):
         _, title = self.get("/api/title/three")
