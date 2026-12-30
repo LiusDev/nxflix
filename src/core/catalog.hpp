@@ -9,7 +9,17 @@ namespace pp {
 
 // Season numbers in order, without duplicates.
 std::vector<int> seasonsOf(const MediaDetails &details);
-std::vector<Episode> episodesOf(const MediaDetails &details, int season);
+// One season's episodes, inside `details`, which must outlive this. A series can
+// have a thousand, too many to copy for every frame.
+struct Episodes {
+    const Episode *first = nullptr, *last = nullptr;
+    const Episode *begin() const { return first; }
+    const Episode *end() const { return last; }
+    size_t size() const { return size_t(last - first); }
+    bool empty() const { return first == last; }
+    const Episode &operator[](size_t i) const { return first[i]; }
+};
+Episodes episodesOf(const MediaDetails &details, int season);
 const Episode *findEpisode(const MediaDetails &details, const std::string &episodeId);
 
 // "vie" -> "vie,vi": the forms that streams use for one language.

@@ -3,6 +3,11 @@ ROOT := ..
 OUT := $(ROOT)/build/$(shell uname -s)
 CXX ?= c++
 CXXFLAGS := -std=c++17 -g -O1 -Wall -Wextra -MMD -MP -fsanitize=address,undefined -isystem $(ROOT)/third_party -isystem $(ROOT)/third_party/imgui
+# The Mac has no libjpeg, so there stb_image decodes everything.
+ifeq ($(shell uname -s),Linux)
+CXXFLAGS += -DNXFLIX_LIBJPEG
+JPEG := -ljpeg
+endif
 CORE := $(patsubst $(ROOT)/src/core/%.cpp,$(OUT)/core_%.o,$(wildcard $(ROOT)/src/core/*.cpp))
 UNIT := test_config_url test_provider test_session test_backend_provider test_images test_history test_update test_hls
 
@@ -27,7 +32,7 @@ integration: $(OUT)/test_integration $(OUT)/test_backend_http
 LINUX := $(addprefix $(OUT)/,mpv_player.o network_guard.o curl_http_client.o crash_report.o) $(CORE)
 IMGUI := $(patsubst $(ROOT)/third_party/imgui/%.cpp,$(OUT)/%.o,$(wildcard $(ROOT)/third_party/imgui/*.cpp))
 UI := $(addprefix $(OUT)/,app.o app_view.o ui_draw.o image_cache.o)
-LINUX_LINK = $(CXX) $(CXXFLAGS) $^ -Wl,--wrap=connect,--wrap=getaddrinfo,--wrap=sendto -lmpv -lcurl -pthread -o $@
+LINUX_LINK = $(CXX) $(CXXFLAGS) $^ -Wl,--wrap=connect,--wrap=getaddrinfo,--wrap=sendto -lmpv -lcurl $(JPEG) -pthread -o $@
 # Pictures of the UI on a backend server that is running:
 #   make -C tests shots SERVER=http://192.168.1.20:8091 SHOTS=/some/directory
 shots: $(OUT)/ui_shots
@@ -55,13 +60,13 @@ $(OUT)/test_player: $(OUT)/test_player.o $(LINUX)
 $(OUT)/test_ui: $(OUT)/test_ui.o $(UI) $(IMGUI) $(LINUX)
 	$(LINUX_LINK)
 $(OUT)/test_backend_player $(OUT)/test_long_segments $(OUT)/test_many_tracks $(OUT)/bench_backend: $(OUT)/%: $(OUT)/%.o $(OUT)/hls_proxy.o $(filter-out %network_guard.o,$(LINUX))
-	$(CXX) $(CXXFLAGS) $^ -lmpv -lcurl -pthread -o $@
+	$(CXX) $(CXXFLAGS) $^ -lmpv -lcurl $(JPEG) -pthread -o $@
 $(OUT)/test_backend_ui $(OUT)/test_playback_ui: $(OUT)/%: $(OUT)/%.o $(OUT)/hls_proxy.o $(UI) $(IMGUI) $(filter-out %network_guard.o,$(LINUX))
-	$(CXX) $(CXXFLAGS) $^ -lmpv -lcurl -pthread -o $@
+	$(CXX) $(CXXFLAGS) $^ -lmpv -lcurl $(JPEG) -pthread -o $@
 $(OUT)/ui_shots: $(OUT)/ui_shots.o $(OUT)/hls_proxy.o $(UI) $(IMGUI) $(filter-out %network_guard.o,$(LINUX))
-	$(CXX) $(CXXFLAGS) $^ -lmpv -lcurl -pthread -o $@
+	$(CXX) $(CXXFLAGS) $^ -lmpv -lcurl $(JPEG) -pthread -o $@
 $(OUT)/test_images: $(OUT)/test_images.o $(OUT)/image_cache.o $(CORE)
-	$(CXX) $(CXXFLAGS) $^ -pthread -o $@
+	$(CXX) $(CXXFLAGS) $^ $(JPEG) -pthread -o $@
 $(OUT)/test_backend_http: $(OUT)/test_backend_http.o $(OUT)/hls_proxy.o $(OUT)/curl_http_client.o $(CORE)
 	$(CXX) $(CXXFLAGS) $^ -lcurl -pthread -o $@
 $(OUT)/test_integration: $(OUT)/test_integration.o $(OUT)/curl_http_client.o $(CORE)

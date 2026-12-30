@@ -1,5 +1,5 @@
 // Posters, backdrops and stills: fetched and decoded on three threads, kept in a fixed
-// number of equally sized textures. Knows nothing of the GPU.
+// number of equally sized textures. The latest files stay in memory. Knows nothing of the GPU.
 #pragma once
 #include <imgui.h>
 
@@ -73,11 +73,18 @@ private:
         std::vector<uint8_t> pixels;
     };
 
+    struct File {
+        std::shared_ptr<const std::string> data;
+        long lastUsed = 0;
+    };
+
     void work();
+    void keep(const std::string &url, std::shared_ptr<const std::string> file);
     int freeSlot(ImageKind kind);
 
     Fetch fetch_;
     ITextures &textures_;
+    const size_t maxFiles_; // bytes
     std::map<Key, Entry> entries_;
     std::vector<Key> wanted_;
     std::vector<Loaded> ready_;
@@ -89,6 +96,9 @@ private:
     std::vector<Key> queue_; // next one last
     std::set<Key> busy_;     // being fetched, or in loaded_
     std::vector<Loaded> loaded_;
+    std::map<std::string, File> files_; // by address
+    size_t filesSize_ = 0;
+    long uses_ = 0;
     std::shared_ptr<CancelFlag> cancel_ = std::make_shared<CancelFlag>(false);
     bool stop_ = false;
     std::vector<std::thread> threads_;

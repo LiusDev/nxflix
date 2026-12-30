@@ -14,14 +14,14 @@ APP_VERSION ?= 0.0.0
 
 PKG := $(PORTLIBS)/bin/aarch64-none-elf-pkg-config
 ARCH := -march=armv8-a+crc+crypto -mtune=cortex-a57 -mtp=soft -fPIE
-CPPFLAGS := -D__SWITCH__ -Isrc/platform -isystem third_party -isystem third_party/imgui \
-	-isystem $(LIBNX)/include $(shell $(PKG) --cflags mpv libcurl)
+CPPFLAGS := -D__SWITCH__ -DNXFLIX_LIBJPEG -Isrc/platform -isystem third_party -isystem third_party/imgui \
+	-isystem $(LIBNX)/include $(shell $(PKG) --cflags mpv libcurl libjpeg)
 CXXFLAGS := -std=gnu++20 -O2 -g -Wall -Wextra -Wno-missing-field-initializers -ffunction-sections -fdata-sections -MMD -MP $(ARCH)
 # Keep libmpv/FFmpeg's native Switch networking intact. The desktop tests use
 # linker wrappers to exercise the server allowlist; wrapping these symbols in
 # the statically linked Switch player crashes numeric loopback HLS loads.
 LDFLAGS := -specs=$(LIBNX)/switch.specs -g $(ARCH) -Wl,--gc-sections
-LIBS := -L$(LIBNX)/lib -Wl,--start-group $(shell $(PKG) --static --libs mpv libcurl) -Wl,--end-group
+LIBS := -L$(LIBNX)/lib -Wl,--start-group $(shell $(PKG) --static --libs mpv libcurl libjpeg) -Wl,--end-group
 
 SOURCES := $(wildcard src/core/*.cpp src/platform/*.cpp third_party/imgui/*.cpp)
 OBJECTS := $(SOURCES:%.cpp=$(OUT)/%.o)

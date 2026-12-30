@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "../core/async_job.hpp"
+#include "../core/catalog.hpp"
 #include "../core/history.hpp"
 #include "../core/playback_session.hpp"
 #include "../core/provider.hpp"
@@ -107,6 +108,9 @@ private:
     void openTitle(const MediaSummary &title);
     void loadDetails();
     void play(const std::string &episodeId, bool fromStart = false);
+    void preload();
+    void prefetchLists();
+    void startSource(PlaybackSource source);
     const History::Place *placeOf(const std::string &episodeId) const; // in the title on screen
     void trackPlace();
     void savePlace();
@@ -162,7 +166,7 @@ private:
     void drawGenres();
     void drawSearch();
     void drawSettings();
-    void drawEpisodes(Details &details, const std::vector<Episode> &episodes, float &y, bool focused);
+    void drawEpisodes(Details &details, const Episodes &episodes, float &y, bool focused);
     void drawDetails();
     void drawOpening();
     void drawPlayback();
@@ -250,6 +254,15 @@ private:
     AsyncJob<std::vector<MediaSummary>> genreShelfJob_, suggestJob_;
     AsyncJob<MediaDetails> detailsJob_;
     AsyncJob<PlaybackSource> playJob_;
+    // What Play would start, resolved while the title's page is open. It uses
+    // playJob_, so that the stream proxy never prepares two streams at a time.
+    struct Preload {
+        std::string title, episode;
+        int height = 0;
+        double since = 0; // when it was pointed at, later when it was resolved
+        bool started = false, failed = false;
+        std::optional<PlaybackSource> source;
+    } preload_;
     AsyncJob<std::optional<Release>> updateJob_;
     AsyncJob<bool> downloadJob_;
 };

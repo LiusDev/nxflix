@@ -95,6 +95,8 @@ long CurlHttpClient::stream(const std::string &url, const HttpHeaders &headers, 
     curl_easy_setopt(curl.get(), CURLOPT_CAINFO, "romfs:/certs/ca-certificates.crt");
 #endif
     curl_easy_setopt(curl.get(), CURLOPT_NOSIGNAL, 1L);
+    // Four times the default: on the console every read is a call to another process.
+    curl_easy_setopt(curl.get(), CURLOPT_BUFFERSIZE, 64L * 1024);
     curl_easy_setopt(curl.get(), CURLOPT_CONNECTTIMEOUT, 8L);
     // Give up on silence, not on a large file over a slow link.
     curl_easy_setopt(curl.get(), CURLOPT_LOW_SPEED_LIMIT, 1L);

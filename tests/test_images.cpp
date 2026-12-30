@@ -2,6 +2,8 @@
 #include <atomic>
 #include <chrono>
 #include <cstdio>
+#include <fstream>
+#include <iterator>
 #include <mutex>
 
 #include "../src/platform/image_cache.hpp"
@@ -63,6 +65,21 @@ int main() {
         CHECK(row[4 * 4] == 255 && row[4 * 4 + 2] == 0 && row[4 * 4 + 3] == 255);
         CHECK(row[235 * 4] == 0 && row[235 * 4 + 2] == 255);
     }
+    { // the same picture as a JPEG of 960x1440
+        std::ifstream in("tests/data/halves.jpg", std::ios::binary);
+        const std::string jpeg((std::istreambuf_iterator<char>(in)), {});
+        for (const auto kind : {ImageKind::Poster, ImageKind::Backdrop, ImageKind::Still}) {
+            const auto [width, height] = imageSize(kind);
+            const auto pixels = decodeImage(jpeg, kind);
+            CHECK(pixels.size() == size_t(width * height * 4));
+            if (pixels.empty()) continue;
+            const auto *row = pixels.data() + height / 2 * width * 4, *end = row + (width - 1) * 4;
+            CHECK(row[0] > 240 && row[1] < 15 && row[2] < 15 && row[3] == 255);
+            CHECK(end[0] < 15 && end[1] < 15 && end[2] > 240 && end[3] == 255);
+        }
+        CHECK(decodeImage(jpeg.substr(0, 200), ImageKind::Poster).empty());
+        decodeImage(jpeg.substr(0, jpeg.size() / 2), ImageKind::Poster); // whatever comes of it, no crash
+    }
     CHECK(decodeImage("", ImageKind::Poster).empty());
     CHECK(decodeImage("<html>", ImageKind::Poster).empty());
     CHECK(decodeImage(png(50, 50).substr(0, 60), ImageKind::Backdrop).empty());
@@ -116,8 +133,10 @@ int main() {
     CHECK(show({"b", "c"}, 10) == 2);
     CHECK(show({"b", "c", "d", "e"}, 100) == 4);
     CHECK(textures.puts == 5);
+    const auto fetched = order.size();
     CHECK(show({"a", "d"}, 100) == 2);
     CHECK(textures.puts == 6);
+    CHECK(order.size() == fetched); // "a" lost its texture, but its file was still here
     // More than fit at once: no slot is taken from a picture on screen
     const int before = textures.puts;
     CHECK(show({"a", "d", "f", "g", "h", "i"}, 100) == 4);

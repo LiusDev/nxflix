@@ -37,6 +37,9 @@ public:
     unsigned width() const { return width_; }
     unsigned height() const { return height_; }
 
+    // Waits until the screen can take another picture. Read the buttons after
+    // this, not before, or they are a frame old when the picture appears.
+    void begin();
     // Presents ImGui's draw data, over the latest video frame if wanted.
     void present(bool video);
     // Pictures for the UI. No slots if there is no memory for them.
@@ -72,6 +75,7 @@ private:
     uint32_t stagingSize_ = 0;
     unsigned nextUpload_ = 0;
     unsigned width_ = 0, height_ = 0;
+    int slot_ = 0; // the framebuffer being drawn
 
     mpv_render_context *context_ = nullptr;
     std::mutex videoMutex_; // guards video_, width_/height_ and rendering into them

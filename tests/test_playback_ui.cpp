@@ -3,6 +3,7 @@
 #include <curl/curl.h>
 #include <imgui.h>
 
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <functional>
@@ -23,7 +24,16 @@ int main(int argc, char **argv) {
     const auto config = parseConfig("{\"serverApi\":\"backend\",\"serverBaseUrl\":\"" + std::string(argv[1]) + "\"}").config;
     CurlHttpClient http;
     HlsProxy proxy(config, http);
-    BackendMediaProvider provider(config, http, [&](const StreamRequest &r) { return proxy.route(r); });
+    struct Counting : BackendMediaProvider {
+        using BackendMediaProvider::BackendMediaProvider;
+        std::atomic_int resolved{0};
+        PlaybackSource getPlayback(const std::string &id, const std::string &episode, int height, const CancelFlag &cancel,
+                                   const AudioTrackInfo &audio) override {
+            auto out = BackendMediaProvider::getPlayback(id, episode, height, cancel, audio);
+            ++resolved;
+            return out;
+        }
+    } provider(config, http, [&](const StreamRequest &r) { return proxy.route(r); });
     ImGui::CreateContext();
     auto &io = ImGui::GetIO();
     io.IniFilename = nullptr;
@@ -86,9 +96,14 @@ int main(int argc, char **argv) {
     };
     until([] { return false; }, 0.5);
     pressA();
+    // The stream is ready before Play is pressed, and is not asked for again
+    CHECK(until([&] { return provider.resolved == 1; }));
+    CHECK(app.playback() == State::Idle);
     until([] { return false; }, 0.5);
+    CHECK(provider.resolved == 1);
     pressA();
     CHECK(until([&] { return app.playback() == State::Playing && status.position > 0.2 && selected(status.subtitles) == 0; }));
+    CHECK(provider.resolved == 1);
     show("opened");
     CHECK(status.height == 180 && scale() == 1.25);
 

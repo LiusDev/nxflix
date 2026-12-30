@@ -131,7 +131,7 @@ bool App::splashDone() {
     const float part = count > 0 ? ready / count : 1;
     slide(splashBar_, 100 * (0.4f + 0.6f * part));
     if (!homeError_.empty()) return true;
-    return now_ - splashSince_ > 1.9 && (part >= 1 || now_ - homeSince_ > 6);
+    return now_ - splashSince_ > 1.5 && (part >= 1 || now_ - homeSince_ > 6);
 }
 
 void App::drawSplash() {
@@ -530,7 +530,7 @@ void App::drawDetails() {
     if (details.scroll > 1) gradientY(0, 0, width, 70, color::background, fade(color::background, 0));
 }
 
-void App::drawEpisodes(Details &details, const std::vector<Episode> &episodes, float &y, bool focused) {
+void App::drawEpisodes(Details &details, const Episodes &episodes, float &y, bool focused) {
     constexpr float w = 250, h = 141, step = 266;
     auto &shelf = details.episodes;
     const float at = float(shelf.focus) * step, last = std::max(0.0f, float(episodes.size()) * step - 1168);

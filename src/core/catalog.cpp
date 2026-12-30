@@ -20,11 +20,13 @@ std::vector<int> seasonsOf(const MediaDetails &details) {
     return out;
 }
 
-std::vector<Episode> episodesOf(const MediaDetails &details, int season) {
-    std::vector<Episode> out;
-    for (const auto &e : details.episodes)
-        if (e.season == season) out.push_back(e);
-    return out;
+// Providers sort the episodes by season.
+Episodes episodesOf(const MediaDetails &details, int season) {
+    const auto *first = details.episodes.data(), *end = first + details.episodes.size();
+    while (first != end && first->season != season) ++first;
+    const auto *last = first;
+    while (last != end && last->season == season) ++last;
+    return {first, last};
 }
 
 const Episode *findEpisode(const MediaDetails &details, const std::string &episodeId) {

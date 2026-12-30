@@ -18,6 +18,7 @@ using State = PlaybackSession::State;
 constexpr int gridColumns = 7, genreColumns = 4, letterColumns = 6, suggestionColumns = 5;
 constexpr size_t genreShelves = 8; // on Home
 constexpr double resumeEarlier = 5, savePlaceEvery = 60; // seconds
+constexpr double preloadAfter = 0.3, preloadedFor = 90; // seconds
 constexpr size_t maxOpened = 20; // related titles on top of each other
 
 std::string trackLabel(const std::string &language, const std::string &title, int id) {
@@ -296,8 +297,67 @@ void App::play(const std::string &episodeId, bool fromStart) {
     playHeight_ = wantedHeight();
     audioChoice_ = {};
     ticket_ = session_.begin();
-    playJob_.start([this, id = opened_.back().media.summary.id, episodeId, height = playHeight_](
-                       const CancelFlag &cancel) { return provider_.getPlayback(id, episodeId, height, cancel); });
+    const auto &title = opened_.back().media.summary.id;
+    auto ahead = std::exchange(preload_, {});
+    if (ahead.started && !ahead.failed && ahead.title == title && ahead.episode == episodeId && ahead.height == playHeight_) {
+        if (!ahead.source) return; // still being resolved; pollJobs() goes on
+        if (now_ - ahead.since < preloadedFor) return startSource(std::move(*ahead.source));
+    }
+    playJob_.start([this, id = title, episodeId, height = playHeight_](const CancelFlag &cancel) {
+        return provider_.getPlayback(id, episodeId, height, cancel);
+    });
+}
+
+void App::startSource(PlaybackSource source) {
+    crashStage("playback resolved");
+    std::fprintf(stderr, "playback: resolved %s\n", source.url.c_str());
+    source.resume.position = resumeAt_;
+    session_.resolved(ticket_, source);
+}
+
+// Asking the server for a stream takes several round trips, most of the wait
+// after pressing Play. So it is asked once the focus rests on something to play.
+void App::preload() {
+    std::string title, episode;
+    if (!opened_.empty() && opened_.back().loaded) {
+        const auto &details = opened_.back();
+        const auto rows = detailRows(details);
+        const auto row = rows.empty() ? DetailRow::Related : rows[size_t(std::clamp(details.row, 0, int(rows.size()) - 1))];
+        if (row == DetailRow::Play) {
+            title = details.media.summary.id;
+            episode = episodeToPlay(details);
+        } else if (row == DetailRow::Episodes) {
+            title = details.media.summary.id;
+            const auto seasons = seasonsOf(details.media);
+            const auto episodes = episodesOf(details.media, seasons[size_t(details.season)]);
+            episode = episodes[size_t(details.episodes.focus)].id;
+        }
+    }
+    const int height = wantedHeight();
+    if (title != preload_.title || episode != preload_.episode || height != preload_.height) {
+        playJob_.cancel();
+        preload_ = {};
+        preload_.title = title;
+        preload_.episode = episode;
+        preload_.height = height;
+        preload_.since = now_;
+    }
+    if (title.empty() || preload_.started || now_ - preload_.since < preloadAfter) return;
+    preload_.started = true;
+    switching_ = false;
+    playJob_.start([this, title, episode, height](const CancelFlag &cancel) {
+        return provider_.getPlayback(title, episode, height, cancel);
+    });
+}
+
+// The lists behind the next tabs, so that they are there when opened.
+void App::prefetchLists() {
+    if (!provider_.hasCatalog() || splash_ || homeSince_ < 0 || !homeError_.empty() || now_ - splashEnded_ < 1) return;
+    for (auto *list : {&movies_, &series_}) {
+        if (list->job.running()) return; // one at a time
+        if (list->loaded || !list->error.empty()) continue;
+        return loadGrid(*list, true);
+    }
 }
 
 int App::wantedHeight() const { return std::min(hooks_.maxHeight(), std::max(settings_.dockedHeight, 720)); }
@@ -460,7 +520,11 @@ void App::pollJobs() {
         }
     }
     if (auto r = playJob_.poll()) {
-        if (std::exchange(switching_, false)) {
+        if (preload_.started) { // nobody has pressed Play yet
+            preload_.since = now_;
+            if (r->value) preload_.source = std::move(*r->value);
+            else preload_.failed = true; // Play asks again, and shows the error
+        } else if (std::exchange(switching_, false)) {
             if (session_.state() != State::Playing) return;
             const auto held = heldAudio(session_.source());
             if (!r->value) {
@@ -484,10 +548,7 @@ void App::pollJobs() {
                 session_.resolved(ticket_, *r->value);
             }
         } else if (r->value) {
-            crashStage("playback resolved");
-            std::fprintf(stderr, "playback: resolved %s\n", r->value->url.c_str());
-            r->value->resume.position = resumeAt_;
-            session_.resolved(ticket_, *r->value);
+            startSource(std::move(*r->value));
         } else {
             std::fprintf(stderr, "playback: resolve failed: %s\n", r->error.c_str());
             session_.resolveFailed(ticket_, r->error);
@@ -541,6 +602,10 @@ void App::frame(unsigned pressed, unsigned held) {
         updateBrowsing(pressed);
         if (!opened_.empty()) drawDetails();
         else drawBrowsing();
+    }
+    if (session_.state() == State::Idle) {
+        preload();
+        prefetchLists();
     }
     if (dialog && hooks_.news) drawNews();
     else if (dialog && release_) drawUpdate();

@@ -222,9 +222,13 @@ void Renderer::buildSwapchain() {
     swapchain_ = dk::SwapchainMaker{device_, nwindowGetDefault(), images}.create();
 }
 
+void Renderer::begin() {
+    slot_ = queue_.acquireImage(swapchain_);
+    frameDone_[slot_].wait(); // the GPU is done with this slot's command memory
+}
+
 void Renderer::present(bool video) {
-    const int slot = queue_.acquireImage(swapchain_);
-    frameDone_[slot].wait(); // the GPU is done with this slot's command memory
+    const int slot = slot_;
     commands_.clear();
     commands_.addMemory(commandMemory_, slot * commandSize, commandSize);
 

@@ -35,7 +35,7 @@ int main(int argc, char **argv) {
 
     const auto series = provider.getTitle("harbor-nine", go);
     CHECK((seasonsOf(series) == std::vector<int>{1, 2}));
-    const auto episode = episodesOf(series, 1).at(1);
+    const auto episode = episodesOf(series, 1)[1];
     const auto source = provider.getPlayback(series.summary.id, episode.id, 720, go);
     CHECK(source.url == server + "/media/fmp4/master.m3u8");
     CHECK(source.subtitles.size() == 2 && source.subtitles[0].url == server + "/media/subs/vie.vtt");

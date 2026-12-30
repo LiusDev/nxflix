@@ -187,6 +187,8 @@ EPISODE               {"season","episode","sources":[{"kind","url","label"}]}
 
 - `title` and `overview` are text, or an object keyed by language. The app shows
   `preferredSubtitleLanguage`, then English, then any other.
+- `api/watch` is asked for once the focus has rested on Play or an episode for
+  0.3 s, so a server that counts these requests counts more than were played.
 - `poster` (2:3) and `backdrop` (16:9) are JPEG or PNG files, 480x720 and 960x540
   or so; larger ones only cost time. The address may be relative or a full
   `http://` or `https://` one, on any host; other hosts are not sent `apiKey`,
@@ -350,6 +352,7 @@ libnx has no `pthread_detach()`, so `src/platform/thread_detach.cpp` supplies it
 Without it, the stacks of mpv's detached threads stay locked in the Homebrew
 Menu's process, and the next app started there can crash.
 
+- [ ] The system keyboard (Y twice) opens and closes
 - [ ] Start animation, posters and backdrops; scroll fast through all tabs
 - [ ] Posters still right after playing a title, and after docking and undocking
 - [ ] Starts, shows text, and exits cleanly to the Homebrew Menu. An exit that takes

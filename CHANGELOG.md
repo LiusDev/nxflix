@@ -3,6 +3,18 @@
 The section of a version becomes its release notes, and the app shows it after
 updating.
 
+## 1.0.1
+
+Faster and smoother; nothing looks different.
+
+- Films start sooner: the stream is prepared while you are on the title's page
+- Movies and Series are loaded ahead, so the tabs open at once
+- Pictures are decoded faster, and need no second download when you scroll back
+- Buttons react up to a frame sooner
+- Series with hundreds of episodes scroll smoothly
+- Saving your place no longer holds up the picture
+- Shorter start
+
 ## 1.0.0
 
 First public release.

@@ -8,10 +8,15 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <condition_variable>
 #include <cstdio>
 #include <cstring>
 #include <memory>
+#include <mutex>
+#include <optional>
 #include <string>
+#include <thread>
+#include <utility>
 
 #include "../core/backend_media_provider.hpp"
 #include "../core/config.hpp"
@@ -87,6 +92,47 @@ private:
     bool started_ = false;
 };
 
+// Writing to the SD card can take longer than a frame, and the place in a film is
+// saved while it plays, so another thread does it.
+class HistoryWriter {
+public:
+    HistoryWriter() : thread_([this] { work(); }) {}
+    ~HistoryWriter() { // writes what is left
+        {
+            std::lock_guard lock(mutex_);
+            stop_ = true;
+        }
+        wake_.notify_one();
+        thread_.join();
+    }
+    void write(const pp::History &history) {
+        {
+            std::lock_guard lock(mutex_);
+            next_ = history;
+        }
+        wake_.notify_one();
+    }
+
+private:
+    void work() {
+        std::unique_lock lock(mutex_);
+        while (true) {
+            wake_.wait(lock, [&] { return stop_ || next_; });
+            if (!next_) return;
+            const auto history = *std::exchange(next_, std::nullopt);
+            lock.unlock();
+            if (!history.save(historyPath)) std::fprintf(stderr, "cannot write %s\n", historyPath);
+            lock.lock();
+        }
+    }
+
+    std::mutex mutex_;
+    std::condition_variable wake_;
+    std::optional<pp::History> next_;
+    bool stop_ = false;
+    std::thread thread_; // last: it uses the others
+};
+
 unsigned translate(u64 down) {
     constexpr struct {
         u64 from;
@@ -120,6 +166,7 @@ std::string askSearchText() {
 void showConfigErrors(pp::Renderer &renderer, const std::vector<std::string> &errors) {
     while (appletMainLoop()) {
         renderer.updateSize();
+        renderer.begin();
         const u64 down = imgui::nx::newFrame(renderer.width(), renderer.height());
         ImGui::NewFrame();
         pp::drawConfigErrors(configPath, errors);
@@ -208,6 +255,7 @@ bool runApp(pp::Renderer &renderer, pp::Config config, bool fullMemory, ExitGuar
         &renderer, [](pp::Renderer *r) { r->detachPlayer(); });
     {
         const pp::ShutdownStep appClosed{"exit: app closed"};
+        HistoryWriter historyWriter; // outlives the app, which saves as it closes
         pp::App::Hooks hooks{askSearchText, [&] {
                          return renderer.height() == 1080 ? config.maxHeightDocked : config.maxHeightHandheld;
                      },
@@ -215,8 +263,8 @@ bool runApp(pp::Renderer &renderer, pp::Config config, bool fullMemory, ExitGuar
                          if (!pp::saveSettings(settingsPath, chosen, defaults))
                              std::fprintf(stderr, "cannot write %s\n", settingsPath);
                      },
-                     [](const pp::History &history) {
-                         if (!history.save(historyPath)) std::fprintf(stderr, "cannot write %s\n", historyPath);
+                     [&](const pp::History &history) {
+                         historyWriter.write(history);
                      }};
         addUpdates(hooks, github, appPath);
         pp::App app(*provider, player, std::move(hooks),
@@ -224,6 +272,7 @@ bool runApp(pp::Renderer &renderer, pp::Config config, bool fullMemory, ExitGuar
         bool keepAwake = false;
         while (appletMainLoop() && !app.exitRequested()) {
             renderer.updateSize();
+            renderer.begin();
             const u64 down = imgui::nx::newFrame(renderer.width(), renderer.height());
             ImGui::NewFrame();
             app.frame(translate(down), translate(imgui::nx::heldButtons()));
@@ -294,7 +343,11 @@ int main(int argc, char **argv) {
         auto &io = ImGui::GetIO();
         io.IniFilename = nullptr;
         io.LogFilename = nullptr;
-        if (imgui::nx::init()) {
+        // A faster CPU for the fonts, but a slow GPU, so only until there is something to draw.
+        appletSetCpuBoostMode(ApmCpuBoostMode_FastLoad);
+        const bool fonts = imgui::nx::init();
+        appletSetCpuBoostMode(ApmCpuBoostMode_Normal);
+        if (fonts) {
             try {
                 const pp::ShutdownStep rendererClosed{"exit: renderer closed"};
                 pp::Renderer renderer(fullMemory);

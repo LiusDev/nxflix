@@ -28,7 +28,7 @@ Bundled:
   retained in `romfs/certs/ca-certificates.crt`
 
 Linked into the `.nro`: mpv 0.36.0, FFmpeg 7.1 with averne's nvtegra patches
-(configured as GPL v3), libuam, deko3d, libnx, libcurl, Mbed TLS, libass,
+(configured as GPL v3), libuam, deko3d, libnx, libcurl, libjpeg-turbo, Mbed TLS, libass,
 FreeType, HarfBuzz, FriBidi, dav1d, libplacebo, Lua and others from devkitPro.
 If you give someone the `.nro`, the GPL requires you to offer them this source
 too. Releases are built from the tagged source in this repository; the package
