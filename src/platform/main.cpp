@@ -74,8 +74,9 @@ public:
         started_ = R_SUCCEEDED(threadStart(&thread_));
         if (!started_) threadClose(&thread_);
     }
-    ~ExitGuard() {
-        if (!started_) return;
+    ~ExitGuard() { stop(); }
+    void stop() {
+        if (!std::exchange(started_, false)) return;
         ueventSignal(&finished_);
         threadWaitForExit(&thread_);
         threadClose(&thread_);
@@ -378,12 +379,19 @@ int main(int argc, char **argv) {
         pp::crashStage("exit: network closed");
     }
     romfsExit();
-    const int locked = pp::reportLockedMemory();
+    exitGuard.stop(); // its stack would count as locked memory
+    pp::reportLockedMemory();
     if (updateReady) { // only now is the .nro closed: romfs is a part of it
         const bool installed = pp::installUpdate(appPath + ".new", appPath);
         std::fprintf(stderr, "update: %s\n", installed ? "installed" : "cannot replace the app");
-        // With locked memory the new app could crash; the user can start it.
-        if (installed && !locked && envHasNextLoad()) envSetNextLoad(appPath.c_str(), ("\"" + appPath + "\"").c_str());
+        // Also with memory still locked: starting the app by hand would be no safer.
+        if (installed && envHasNextLoad()) {
+            const bool spaces = appPath.find(' ') != std::string::npos;
+            const Result next = envSetNextLoad(appPath.c_str(), (spaces ? "\"" + appPath + "\"" : appPath).c_str());
+            std::fprintf(stderr, "update: start again 0x%x\n", next);
+        } else if (installed) {
+            std::fprintf(stderr, "update: this loader cannot start the app again\n");
+        }
     }
     appletUnlockExit();
     return 0;

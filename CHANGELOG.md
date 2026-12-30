@@ -3,6 +3,10 @@
 The section of a version becomes its release notes, and the app shows it after
 updating.
 
+## 1.1.2
+
+- Fixed: the app did not start again after an update. You will see this from the next update on
+
 ## 1.1.1
 
 - ↑ during a film hides the controls at once, also while paused

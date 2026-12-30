@@ -54,11 +54,11 @@ void joinDetachedThreads() {
     mutexUnlock(&mutex);
 }
 
-int reportLockedMemory() {
+void reportLockedMemory() {
     u64 start = 0, size = 0;
     if (R_FAILED(svcGetInfo(&start, InfoType_HeapRegionAddress, CUR_PROCESS_HANDLE, 0)) ||
         R_FAILED(svcGetInfo(&size, InfoType_HeapRegionSize, CUR_PROCESS_HANDLE, 0)))
-        return 0;
+        return;
     size_t blocks = 0, bytes = 0;
     for (u64 at = start; at < start + size;) {
         MemoryInfo info{};
@@ -73,7 +73,6 @@ int reportLockedMemory() {
         at = info.addr + info.size;
     }
     std::fprintf(stderr, "exit: %zu locked blocks, %zu KB\n", blocks, bytes / 1024);
-    return int(blocks);
 }
 
 } // namespace pp

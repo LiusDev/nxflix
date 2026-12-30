@@ -7,8 +7,7 @@ namespace pp {
 
 // Waits for all detached threads and frees them. Call after destroying mpv.
 void joinDetachedThreads();
-// Logs memory that the next app would be unable to use, and returns how many
-// blocks there are. Call last of all.
-int reportLockedMemory();
+// Logs memory that the next app would be unable to use. Call last of all.
+void reportLockedMemory();
 
 } // namespace pp
