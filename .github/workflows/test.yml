@@ -21,3 +21,13 @@ jobs:
           docker build -q -t nxflix-test -f docker/player-test.Dockerfile docker
           docker run --rm --user "$(id -u):$(id -g)" -v "$PWD":/src nxflix-test \
             sh -c 'sh tools/make_test_media.sh && make -C tests -j4 check'
+
+  playback:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+      - name: Playback and UI tests
+        run: ./tests/playback.sh

@@ -368,7 +368,7 @@ software decoding and no screen or sound. The desktop tests exercise the
 network guard directly; they do not exercise Switch `nvtegra`, deko3d or `hos`
 audio output.
 
-GitHub runs `check` on every push to `main` and on pull requests.
+GitHub runs `check` and `playback.sh` on every push to `main` and on pull requests.
 
 `make -C tests shots SERVER=http://ADDRESS:8091 SHOTS=DIRECTORY`, in the same
 container, drives the real UI on a running `backend` server and saves pictures
