@@ -18,6 +18,7 @@
 #include "../src/platform/curl_http_client.hpp"
 #include "../src/platform/hls_proxy.hpp"
 #include "check.hpp"
+#include "deafen.hpp"
 
 using namespace pp;
 
@@ -229,6 +230,12 @@ int main(int argc, char **argv) {
         const int connections = proxy.accepted();
         for (int i = 0; i < 5; ++i) http.get(local + "seg", {}, go);
         CHECK(proxy.accepted() <= connections + 1);
+
+        // The listening socket dies in silence: the next stream gets one that works
+        const auto portOf = [](const std::string &url) { return std::atoi(url.c_str() + url.rfind(':') + 1); };
+        deafen(portOf(local));
+        const auto again = proxy.route({*parseUrl("http://nas:1/"), {}});
+        CHECK(errorOf([&] { CHECK(CurlHttpClient().get(again + "seg", {}, go).body == "0123456789"); }) == "");
 
         // Shutting down in mid-request cancels it and does not wait
         upstream.hang = true;

@@ -334,7 +334,7 @@ void App::play(const std::string &episodeId, bool fromStart) {
     place_ = {episodeId, 0, 0};
     wasPlaying_ = wasPaused_ = controlsHidden_ = false;
     seekTarget_ = heightChanged_ = -1;
-    seekPending_ = switching_ = refused_ = false;
+    seekPending_ = switching_ = refused_ = reopened_ = false;
     playHeight_ = wantedHeight();
     const auto &title = opened_.back().media.summary.id;
     if (picked_.title != title) picked_ = {title, {}, {}};
@@ -377,10 +377,14 @@ void App::nextSource() {
     replayUntil_ = softwareHevcSince_ = seekTarget_ = -1;
     seekPending_ = switching_ = false;
     refused_ = true;
+    resolveAgain(next);
+}
+
+void App::resolveAgain(int firstSource) {
     ticket_ = session_.begin(); // what the player still reports is about the old stream
     playJob_.start([this, id = opened_.back().media.summary.id, episode = place_.episode, height = playHeight_,
-                    audio = audioChoice_, next](const CancelFlag &cancel) {
-        return provider_.getPlayback(id, episode, height, cancel, audio, next);
+                    audio = audioChoice_, firstSource](const CancelFlag &cancel) {
+        return provider_.getPlayback(id, episode, height, cancel, audio, firstSource);
     });
 }
 
@@ -635,6 +639,12 @@ void App::frame(unsigned pressed, unsigned held) {
     if ((session_.state() == State::Loading || session_.state() == State::Playing) && hooks_.refused && hooks_.refused()) nextSource();
     for (const auto &event : events) {
         const bool playing = session_.state() == State::Playing;
+        // Once more with a new address: the fault may lie in the old one.
+        if (event.type == PlayerEvent::Type::Failed && session_.state() == State::Loading && !std::exchange(reopened_, true)) {
+            std::fprintf(stderr, "playback: did not open, asking again\n");
+            resolveAgain(session_.source().number);
+            continue;
+        }
         session_.handle(event);
         ended = playing && event.type == PlayerEvent::Type::Ended && session_.state() == State::Idle;
     }

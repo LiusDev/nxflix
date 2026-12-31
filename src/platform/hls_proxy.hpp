@@ -29,7 +29,8 @@ public:
     HlsProxy &operator=(const HlsProxy &) = delete;
 
     // The local address for a stream, whose URL must be on the server. One with
-    // files replaces the stream before it.
+    // files replaces the stream before it. Throws ProviderError if the proxy
+    // cannot be reached, even through a new listening socket.
     std::string route(const StreamRequest &request);
     // Whether the server has answered with a picture in place of a segment of
     // the last stream routed with files. Asking clears it.
@@ -43,6 +44,8 @@ private:
     };
 
     int listenOn(int port);
+    bool answers() const;
+    void ensureReachable();
     void acceptLoop(int listener);
     bool serve(int fd);
     enum class Relay { Sent, CutShort, IsPlaylist, Refused };
@@ -54,7 +57,8 @@ private:
     std::string local(const Url &url) const;
 
     ServerClient server_;
-    int port_ = 0;
+    std::atomic_int port_{0};
+    std::atomic_bool reopen_{false}; // asks the accept thread for another listening socket
     std::atomic_int accepted_{0};
     CancelFlag stop_{false};
     std::mutex mutex_;

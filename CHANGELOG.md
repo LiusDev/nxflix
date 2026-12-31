@@ -3,6 +3,10 @@
 The section of a version becomes its release notes, and the app shows it after
 updating.
 
+## 1.2.1
+
+- Fixed a case where no film would open until the app was started again ("loading failed")
+
 ## 1.2.0
 
 - Search opens the console's own keyboard at once

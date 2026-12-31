@@ -88,6 +88,9 @@ private:
 
 void nonBlocking(int fd) { fcntl(fd, F_SETFL, fcntl(fd, F_GETFL, 0) | O_NONBLOCK); }
 
+// Answered by the proxy itself, to show that it can be reached.
+constexpr char alivePath[] = "/nxflix-alive";
+
 constexpr size_t maxPlaylist = 16 * 1024 * 1024;
 
 bool isPlaylist(const std::string &body) {
@@ -153,9 +156,27 @@ int HlsProxy::listenOn(int port) {
 
 void HlsProxy::acceptLoop(int listener) {
     while (!stop_) {
-        if (listener < 0 && (listener = listenOn(port_)) < 0) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(200));
-            continue;
+        const bool deaf = reopen_;
+        if (deaf && listener >= 0) {
+            close(listener);
+            listener = -1;
+        }
+        if (listener < 0) {
+            // The same port if possible: the stream that plays knows no other.
+            if (!deaf) listener = listenOn(port_);
+            if (listener < 0) listener = listenOn(0);
+            sockaddr_in bound{};
+            socklen_t size = sizeof bound;
+            if (listener < 0 || getsockname(listener, reinterpret_cast<sockaddr *>(&bound), &size) != 0) {
+                std::fprintf(stderr, "proxy: cannot listen: %s, %zu open\n", std::strerror(errno), connections_.size());
+                if (listener >= 0) close(listener);
+                listener = -1;
+                std::this_thread::sleep_for(std::chrono::milliseconds(200));
+                continue;
+            }
+            port_ = ntohs(bound.sin_port);
+            reopen_ = false;
+            std::fprintf(stderr, "proxy: listening again, port %d\n", port_.load());
         }
         for (auto it = connections_.begin(); it != connections_.end();) {
             if (it->done) {
@@ -200,10 +221,43 @@ void HlsProxy::acceptLoop(int listener) {
     if (listener >= 0) close(listener);
 }
 
+// Whether a request gets through, as one from mpv would.
+bool HlsProxy::answers() const {
+    const int fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0) {
+        std::fprintf(stderr, "proxy: no socket: %s\n", std::strerror(errno));
+        return false;
+    }
+    nonBlocking(fd);
+    sockaddr_in address{};
+    address.sin_family = AF_INET;
+    address.sin_port = htons(uint16_t(port_));
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    const auto request = std::string("GET ") + alivePath + " HTTP/1.1\r\n\r\n";
+    char reply[16];
+    const bool connecting = connect(fd, reinterpret_cast<sockaddr *>(&address), sizeof address) == 0 || errno == EINPROGRESS;
+    const bool ok = connecting && ready(fd, POLLOUT, stop_, 1) &&
+                    send(fd, request.data(), request.size(), sendFlags) == ssize_t(request.size()) &&
+                    ready(fd, POLLIN, stop_, 1) && recv(fd, reply, sizeof reply, 0) > 0;
+    if (!ok) std::fprintf(stderr, "proxy: port %d does not answer: %s\n", port_.load(), std::strerror(errno));
+    close(fd);
+    return ok;
+}
+
+// The listening socket can die without poll() ever saying so. Every stream
+// would then fail to open until the app is started again.
+void HlsProxy::ensureReachable() {
+    if (answers()) return;
+    reopen_ = true;
+    for (int i = 0; i < 20 && reopen_ && !stop_; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    if (reopen_ || !answers()) throw ProviderError("The app cannot reach its own stream proxy. Close the app and open it again.");
+}
+
 // Marks the address of a subtitle's playlist, to be answered with its file.
 constexpr char subtitlePrefix[] = "/nxflix-subtitle";
 
 std::string HlsProxy::route(const StreamRequest &request) {
+    if (!request.subtitle) ensureReachable();
     std::lock_guard<std::mutex> lock(mutex_);
     if (!request.files.empty()) {
         // The same title at another quality: the old one plays until the new
@@ -447,7 +501,7 @@ bool HlsProxy::serve(int fd) {
     url.path = pathEnd == std::string::npos ? "" : request.substr(space + 1, pathEnd - space - 1);
     if ((!head && request.compare(0, 4, "GET ") != 0) || url.path.empty() || url.path[0] != '/') {
         status = "400 Bad Request";
-    } else {
+    } else if (url.path != alivePath) {
         const bool subtitle = url.path.rfind(subtitlePrefix, 0) == 0;
         int stream;
         bool denied;

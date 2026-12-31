@@ -182,7 +182,7 @@ with tempfile.TemporaryDirectory() as folder:
     unwanted = [path for path in requests if path.startswith(("/apng/t3/", "/apng/t4/"))]
     if "many" in sys.argv[1]:
         print(f"requests to the server: {sum(requests.values())}")
-    if "playback_ui" in sys.argv[1] and requests["/no.webp"] != 5:  # once for each source that refuses
+    if "playback_ui" in sys.argv[1] and requests["/no.webp"] != 6:  # once for each source that refuses, and once by the test
         print("FAIL: refused segments were asked for", requests["/no.webp"], "times")
         code = code or 1
     if unwanted:

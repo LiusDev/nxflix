@@ -128,6 +128,7 @@ private:
     void startSource(PlaybackSource source);
     void load(const PlaybackSource &source);
     void nextSource();
+    void resolveAgain(int firstSource);
     const History::Place *placeOf(const std::string &episodeId) const; // in the title on screen
     void trackPlace();
     void savePlace();
@@ -299,6 +300,7 @@ private:
     int playHeight_ = 0;
     double heightChanged_ = -1;
     bool refused_ = false;   // one of the title's sources, since Play was pressed
+    bool reopened_ = false;  // the stream failed to open once, and was asked for again
     int boost_ = 0;          // dB, as set in the player
     bool switching_ = false; // playJob_ looks for another quality or audio; playback goes on
     AudioTrackInfo audioChoice_; // from PlaybackSource::audio; empty = by language

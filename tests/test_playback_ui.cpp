@@ -14,6 +14,7 @@
 #include "../src/platform/curl_http_client.hpp"
 #include "../src/platform/hls_proxy.hpp"
 #include "check.hpp"
+#include "deafen.hpp"
 
 using namespace pp;
 using State = PlaybackSession::State;
@@ -327,6 +328,24 @@ int main(int argc, char **argv) {
     until([] { return false; }, 0.5);
     pressA();
     CHECK(until([&] { return app.playback() == State::Playing && status.position > 0.2; }));
+    press(ButtonB);
+
+    // The app's own proxy dies while a stream waits for Play: it opens all the same
+    until([] { return false; }, 1);
+    deafen(std::atoi(proxy.route({*parseUrl(std::string(argv[1]) + "/"), {}, true}).c_str() + 17));
+    asked = provider.asked;
+    pressA();
+    CHECK(until([&] { return app.playback() == State::Playing && status.position > 0.2; }));
+    CHECK(provider.asked == asked + 1);
+    press(ButtonB);
+    // What the stream before was refused does not count against the next one
+    until([] { return false; }, 1);
+    asked = provider.asked;
+    CancelFlag go{false};
+    CHECK(http.get(proxy.route({*parseUrl(std::string(argv[1]) + "/no.webp"), {}}), {}, go).status == 403);
+    pressA();
+    CHECK(until([&] { return app.playback() == State::Playing && status.position > 0.2; }));
+    CHECK(provider.asked == asked + 1);
     press(ButtonB);
     return report("playback_ui");
 }
