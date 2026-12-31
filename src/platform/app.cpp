@@ -630,9 +630,58 @@ void App::pollJobs() {
     }
 }
 
-void App::frame(unsigned pressed, unsigned held) {
+void App::frame(unsigned pressed, unsigned held, const Touch &touch) {
     now_ = ImGui::GetTime();
     ui::begin();
+    touch_.begin(touch, now_, ImGui::GetIO().DeltaTime);
+    if (pressed) byTouch_ = false;
+    if (touch_.down()) byTouch_ = true;
+    update(pressed | std::exchange(tapped_, 0), held);
+    if (const auto *under = touch_.pressed()) ui::rect(under->x, under->y, under->w, under->h, ui::fade(ui::color::white, 0.12f), 8);
+    touch_.end();
+}
+
+void App::onTap(float x, float y, float w, float h, unsigned button, const std::function<void()> &focus, unsigned hold) {
+    ui::cut(x, y, w, h);
+    const auto action = [&](unsigned press) {
+        return [this, press, focus] {
+            if (focus) focus();
+            tapped_ |= press;
+        };
+    };
+    touch_.target(x, y, w, h, action(button), hold ? TouchInput::Action(action(hold)) : nullptr);
+}
+
+void App::onDrag(float x, float y, float w, float h, TouchInput::Axis axis, float &scroll, float most, std::function<void()> refocus) {
+    ui::cut(x, y, w, h);
+    touch_.area(x, y, w, h, axis, &scroll, [&scroll, most, refocus = std::move(refocus)](float by) {
+        scroll = std::clamp(scroll - by, 0.0f, std::max(most, 0.0f));
+        if (refocus) refocus();
+    });
+}
+
+// Shows or hides the controls, as Up does. Twice at one side of the film: 10 seconds.
+void App::tapFilm() {
+    const int side = touch_.x() < 427 ? -1 : touch_.x() > 853 ? 1 : 0;
+    const bool again = side && side == filmSide_ && now_ - filmTapped_ < 0.35;
+    tapped_ |= !again ? ButtonUp : side < 0 ? ButtonLeft : ButtonRight;
+    filmSide_ = side;
+    filmTapped_ = now_;
+}
+
+// mpv seeks once the finger has let go; see updateSeek().
+void App::scrub(double part) {
+    const auto &status = player_.status();
+    if (session_.state() != State::Playing || status.duration <= 0) return;
+    seekTarget_ = std::clamp(part * status.duration, 0.0, std::max(status.duration - 5, 0.0));
+    seekPending_ = true;
+    seekChanged_ = ImGui::GetTime();
+    overlayUntil_ = now_ + 4;
+    controlsHidden_ = false;
+    unattended_ = 0;
+}
+
+void App::update(unsigned pressed, unsigned held) {
     bool ended = false;
     const auto events = player_.poll();
     // Asked after the events, which may already hold the player's vaguer error.

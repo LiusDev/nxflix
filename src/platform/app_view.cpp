@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <functional>
 #include <utility>
 
@@ -15,6 +16,7 @@ namespace pp {
 namespace {
 
 using State = PlaybackSession::State;
+using Axis = TouchInput::Axis;
 using namespace ui;
 
 constexpr float cardWidth = 138, cardHeight = 207, cardStep = 154; // posters on a shelf
@@ -91,11 +93,56 @@ void failure(const std::string &error, const char *retry) {
     centered(Font::Body, 640, 440, color::dim, retry);
 }
 
+// While a finger moves a list, the focus stays among what is shown; otherwise the
+// list would go back to it. `before` and `after` are how far from the edge of the
+// list the focus may be without the list following it.
+void keepInView(int &focus, float scroll, float step, float before, float after, size_t count) {
+    const int last = std::max(int(count) - 1, 0);
+    const int first = scroll <= 0 ? 0 : std::min(int(std::ceil((scroll + before) / step)), last);
+    focus = std::clamp(focus, first, std::clamp(int((scroll + after) / step), first, last));
+}
+void keepRowInView(int &focus, float scroll, float step, float after, size_t count, int columns) {
+    int row = focus / columns;
+    keepInView(row, scroll, step, 0, after, (count + size_t(columns) - 1) / size_t(columns));
+    focus = std::clamp(row * columns + focus % columns, 0, std::max(int(count) - 1, 0));
+}
+
+unsigned buttonOf(const char *name) {
+    static const std::pair<const char *, unsigned> all[] = {
+        {"A", ButtonA}, {"B", ButtonB}, {"X", ButtonX}, {"Y", ButtonY}, {"+", ButtonPlus}, {"-", ButtonMinus}, {"\xE2\x86\x93", ButtonDown}};
+    for (const auto &[known, button] : all)
+        if (!std::strcmp(known, name)) return button;
+    return 0;
+}
+
 } // namespace
 
 void App::slide(float &value, float target) const {
     value += (target - value) * (1 - std::exp(-ImGui::GetIO().DeltaTime * 14));
     if (std::fabs(target - value) < 0.3f) value = target;
+}
+
+// Every hint is also a button. One that names two buttons has a half for each.
+void App::drawHints(const Hints &all, float alpha) {
+    const auto starts = hints(all, alpha);
+    for (size_t i = 0; i < all.size(); ++i) {
+        const float x = starts[i] - 11, w = starts[i + 1] - starts[i], y = 664, h = height - y;
+        const bool pages = !std::strcmp(all[i].first, "L R");
+        if (const auto button = buttonOf(all[i].first)) {
+            onTap(x, y, w, h, button);
+        } else if (pages || !std::strcmp(all[i].first, "\xE2\x86\x90 \xE2\x86\x92")) {
+            onTap(x, y, w / 2, h, pages ? ButtonL : ButtonLeft);
+            onTap(x + w / 2, y, w / 2, h, pages ? ButtonR : ButtonRight);
+        }
+    }
+}
+
+void App::drawBack(float y) {
+    constexpr float w = 100, x = width - margin - w;
+    rect(x, y - 20, w, 40, fade(color::background, 0.85f), 20); // a page may scroll under it
+    const float sign = x + 12 + key(x + 12, y, "B") + 8;
+    text(Font::Body, sign, middle(Font::Body, y), color::text, "Back");
+    onTap(x - 16, y - 28, w + 32, 56, ButtonB);
 }
 
 void drawConfigErrors(const std::string &path, const std::vector<std::string> &errors) {
@@ -207,7 +254,7 @@ void App::drawCard(const MediaSummary &title, float x, float y, float w, bool fo
 }
 
 void App::drawShelf(const std::string &heading, const std::vector<MediaSummary> &items, Shelf &shelf, float y,
-                    bool focused, bool ranked, const std::vector<History::Going> *going) {
+                    bool focused, bool ranked, const std::vector<History::Going> *going, std::function<void()> focusRow) {
     text(Font::Title, margin, y, focused ? color::white : color::dim, heading);
     // Scroll only as far as needed to keep the focus and its neighbour in view.
     const float inset = ranked ? 92 : 0, step = cardStep + inset; // room for the number
@@ -216,6 +263,9 @@ void App::drawShelf(const std::string &heading, const std::vector<MediaSummary> 
     const float last = std::max(0.0f, float(items.size()) * step - (width - 2 * margin));
     const float target = std::clamp(shelf.scroll, at - room, std::max(at - (shelf.focus ? 40.0f : 0.0f), 0.0f));
     slide(shelf.scroll, std::clamp(target, 0.0f, last));
+    onDrag(0, y, width, shelfHeight, Axis::X, shelf.scroll, last, [&shelf, step, room, count = items.size()] {
+        keepInView(shelf.focus, shelf.scroll, step, 40, room, count);
+    });
     if (images_ && focused && !items.empty()) images_->get(ImageKind::Poster, items[size_t(shelf.focus)].poster); // first
     for (int pass = 0; pass < 2; ++pass) // the focused one on top
         for (size_t i = 0; i < items.size(); ++i) {
@@ -230,6 +280,10 @@ void App::drawShelf(const std::string &heading, const std::vector<MediaSummary> 
                                  chosen ? color::text : IM_COL32(74, 79, 104, 255), std::string(1, digit)) - 16;
             }
             drawCard(items[i], x, y + 42, cardWidth, chosen, going ? &(*going)[i] : nullptr);
+            onTap(x, y + 42, cardWidth, cardHeight + 35, ButtonA, [&shelf, i, focusRow] {
+                if (focusRow) focusRow();
+                shelf.focus = int(i);
+            }, ButtonX);
         }
     // Fetch the next ones ahead of the focus.
     if (images_ && focused)
@@ -249,6 +303,10 @@ void App::drawTopBar() {
             if (shown && barFocused_) rect(x, 24, w + 28, 32, color::white, 16);
             else if (shown) rect(x, 24, w + 28, 32, fade(color::white, 0.16f), 16);
             text(Font::Body, x + 14, middle(Font::Body, 40), shown && barFocused_ ? color::background : shown ? color::white : color::dim, names[i]);
+            onTap(x - 3, 0, w + 34, 80, 0, [this, i] {
+                barFocused_ = false;
+                showTab(Tab(i));
+            });
             x += w + 34;
         }
         key(x + 6, 40, "R", 0.55f);
@@ -258,6 +316,8 @@ void App::drawTopBar() {
         right -= textWidth(Font::Body, label);
         text(Font::Body, right, middle(Font::Body, 40), color::text, label);
         key(right - 31, 40, button);
+        // Not to exit: "Back" is at the same place on a title's page, and may be tapped twice.
+        if (buttonOf(button) != ButtonPlus) onTap(right - 43, 0, textWidth(Font::Body, label) + 55, 80, buttonOf(button));
         right -= 31 + 24;
     }
 }
@@ -285,6 +345,7 @@ void App::drawHome() {
     drawBackdrop(focus, 380, 0, 900, 506, 400, 1);
     if (!homeError_.empty() && !busy) {
         failure(homeError_, "Trying again every 10 seconds. Press X to try now.");
+        touch_.target(0, 80, width, height, [this] { tapped_ |= ButtonX; }, {}, true);
     } else if (sections->empty()) {
         if (busy) spinner(640, 340, 24, now_);
         else centered(Font::Title, 640, 330, color::dim, "The server's catalog is empty.");
@@ -313,13 +374,25 @@ void App::drawHome() {
                 paragraph(Font::Body, margin, y, 560, 4, color::text, focus->overview);
             }
         }
-        slide(homeScroll_, float(homeRow_) * shelfHeight);
+        // One row is shown at a time: a finger moves them freely, but they stop at one.
+        if (!touch_.moving(&homeScroll_)) slide(homeScroll_, float(homeRow_) * shelfHeight);
+        const auto rowAt = [this](float scroll) {
+            barFocused_ = false;
+            homeRow_ = std::clamp(int(std::lround(scroll / shelfHeight)), 0, std::max(int(home_.sections.size()) - 1, 0));
+        };
+        touch_.area(0, 80, width, height - 80, Axis::Y, &homeScroll_, [this, rowAt](float by) {
+            homeScroll_ = std::clamp(homeScroll_ - by, 0.0f, float(home_.sections.size() - 1) * shelfHeight);
+            rowAt(homeScroll_);
+        }, [this, rowAt](float speed) { rowAt(homeScroll_ - speed * 0.25f); });
         clip(0, 380, width, height - 380);
         for (size_t i = 0; i < sections->size(); ++i) {
             const float y = 388 + float(i) * shelfHeight - homeScroll_;
             if (y > height || y < 380 - shelfHeight) continue;
             drawShelf((*sections)[i].title, (*sections)[i].items, homeShelves_[i], y, int(i) == homeRow_ && !barFocused_,
-                      (*sections)[i].ranked, (*sections)[i].own == HomeSection::Own::Continue ? &going_ : nullptr);
+                      (*sections)[i].ranked, (*sections)[i].own == HomeSection::Own::Continue ? &going_ : nullptr, [this, i] {
+                          barFocused_ = false;
+                          homeRow_ = int(i);
+                      });
         }
         unclip();
         // Pictures of the next row, before it is needed
@@ -334,7 +407,12 @@ void App::drawHome() {
 void App::drawGrid(Grid &grid) {
     const float top = 150;
     const int row = grid.focus / 7, rows = (int(grid.items.size()) + 6) / 7;
-    slide(grid.scroll, std::max(0.0f, std::min(float(row) * gridRow, float(rows) * gridRow - 2 * gridRow + 20)));
+    const float at = float(row) * gridRow, most = std::max(0.0f, float(rows) * gridRow - 2 * gridRow + 20);
+    slide(grid.scroll, std::clamp(byTouch_ ? std::clamp(grid.scroll, at - 300, at) : at, 0.0f, most));
+    onDrag(0, 128, width, height - 128, Axis::Y, grid.scroll, most, [this, &grid] {
+        barFocused_ = false;
+        keepRowInView(grid.focus, grid.scroll, gridRow, 300, grid.items.size(), 7);
+    });
     if (images_ && !grid.items.empty()) images_->get(ImageKind::Poster, grid.items[size_t(grid.focus)].poster); // first
     clip(0, 128, width, height - 128);
     for (int pass = 0; pass < 2; ++pass)
@@ -342,17 +420,29 @@ void App::drawGrid(Grid &grid) {
             const float y = top + float(i / 7) * gridRow - grid.scroll;
             const bool chosen = int(i) == grid.focus && !barFocused_;
             if (chosen != (pass == 1) || y > height || y < -gridRow) continue;
-            drawCard(grid.items[i], margin + float(i % 7) * gridStep, y, gridCard, chosen);
+            const float x = margin + float(i % 7) * gridStep;
+            drawCard(grid.items[i], x, y, gridCard, chosen);
+            onTap(x, y, gridCard, gridCard * 1.5f + 35, ButtonA, [this, &grid, i] {
+                barFocused_ = false;
+                grid.focus = int(i);
+            }, ButtonX);
         }
     unclip();
     if (images_) // the row below
         for (size_t i = size_t(row + 2) * 7; i < grid.items.size() && i < size_t(row + 4) * 7; ++i)
             images_->get(ImageKind::Poster, grid.items[i].poster);
     text(Font::Title, margin, 84, color::white, grid.title, 900);
-    if (!grid.error.empty() && grid.items.empty()) failure(grid.error, "Press X to try again.");
-    else if (grid.job.running() && grid.items.empty()) spinner(640, 360, 24, now_);
-    else if (grid.job.running()) spinner(width - margin - 12, 98, 11, now_);
-    else if (grid.items.empty()) centered(Font::Title, 640, 340, color::dim, "Nothing found.");
+    if (!grid.error.empty() && grid.items.empty()) {
+        failure(grid.error, "Press X to try again.");
+        touch_.target(0, 128, width, height, [this] { tapped_ |= ButtonX; }, {}, true);
+    } else if (grid.job.running() && grid.items.empty()) {
+        spinner(640, 360, 24, now_);
+    } else if (grid.job.running()) {
+        spinner(width - margin - 130, 98, 11, now_); // beside "Back"
+    } else if (grid.items.empty()) {
+        centered(Font::Title, 640, 340, color::dim, "Nothing found.");
+    }
+    if (byTouch_ && (resultsOpen_ || genreOpen_)) drawBack(98);
 }
 
 void App::drawGenres() {
@@ -364,7 +454,12 @@ void App::drawGenres() {
     }
     constexpr float w = 278, h = 156, step = h + 18;
     const int rows = (int(genres_.size()) + 3) / 4;
-    slide(genreScroll_, std::clamp(float(genreFocus_ / 4 - 1) * step, 0.0f, std::max(0.0f, float(rows) * step - 570)));
+    const float at = float(genreFocus_ / 4) * step, most = std::max(0.0f, float(rows) * step - 570);
+    slide(genreScroll_, std::clamp(byTouch_ ? std::clamp(genreScroll_, at - 420, at) : at - step, 0.0f, most));
+    onDrag(0, 124, width, height - 124, Axis::Y, genreScroll_, most, [this] {
+        barFocused_ = false;
+        keepRowInView(genreFocus_, genreScroll_, step, 420, genres_.size(), 4);
+    });
     clip(0, 124, width, height - 124);
     for (size_t i = 0; i < genres_.size(); ++i) {
         const float x = margin + float(i % 4) * (w + 18.6f), y = 134 + float(i / 4) * step - genreScroll_;
@@ -385,6 +480,10 @@ void App::drawGenres() {
             text(Font::Small, x + 18, y + h - 12 - lineHeight(Font::Small), color::text,
                  std::to_string(genre.count) + (genre.count == 1 ? " title" : " titles"));
         if (chosen) outline(x - 4, y - 4, w + 8, h + 8, color::white, 3, 13);
+        onTap(x, y, w, h, ButtonA, [this, i] {
+            barFocused_ = false;
+            genreFocus_ = int(i);
+        });
     }
     unclip();
 }
@@ -401,6 +500,8 @@ void App::drawSettings() {
         const ImU32 ink = focused ? color::background : color::white;
         rect(left, y, w, line - 8, focused ? color::white : fade(color::white, 0.07f), 10);
         text(Font::Body, left + 24, middle(Font::Body, middleY), ink, setting.label);
+        const auto focusLine = [this, i] { settingFocus_ = int(i); };
+        onTap(left, y, w, line, setting.change || setting.press ? ButtonA + 0u : 0u, focusLine);
         float right = left + w - 24;
         if (focused && setting.change) {
             right -= textWidth(Font::Body, "\xE2\x86\x92");
@@ -409,14 +510,17 @@ void App::drawSettings() {
         }
         right -= textWidth(Font::Body, setting.value);
         text(Font::Body, right, middle(Font::Body, middleY), focused ? ink : color::dim, setting.value);
-        if (focused && setting.change)
-            text(Font::Body, right - 12 - textWidth(Font::Body, "\xE2\x86\x90"), middle(Font::Body, middleY), ink, "\xE2\x86\x90");
+        if (focused && setting.change) {
+            right -= 12 + textWidth(Font::Body, "\xE2\x86\x90");
+            text(Font::Body, right, middle(Font::Body, middleY), ink, "\xE2\x86\x90");
+            onTap(right - 40, y, 70, line, ButtonLeft, focusLine);
+        }
     }
     const auto &now = lines[size_t(std::clamp(settingFocus_, 0, int(lines.size()) - 1))];
     paragraph(Font::Body, left + 24, y + 14, w - 48, 2, color::dim, now.help);
-    if (now.change) hints({{"\xE2\x86\x90 \xE2\x86\x92", "Change"}, {"B", "Back"}});
-    else if (now.press) hints({{"A", "Check"}, {"B", "Back"}});
-    else hints({{"B", "Back"}});
+    if (now.change) drawHints({{"\xE2\x86\x90 \xE2\x86\x92", "Change"}, {"B", "Back"}});
+    else if (now.press) drawHints({{"A", "Check"}, {"B", "Back"}});
+    else drawHints({{"B", "Back"}});
 }
 
 // What X offers for the title in focus.
@@ -425,16 +529,22 @@ void App::drawMenu() {
     const float h = 92 + float(menu_->lines.size()) * line + 50, y = (height - h) / 2;
     rect(0, 0, width, height, fade(color::background, 0.75f));
     rect(x, y, w, h, color::panel, 16);
+    touch_.cover([this] { tapped_ |= ButtonB; });
+    touch_.target(x, y, w, h, {});
     text(Font::Title, x + 32, y + 28, color::white, menu_->title.title, w - 64);
     for (size_t i = 0; i < menu_->lines.size(); ++i) {
         const float top = y + 78 + float(i) * line;
         const bool focused = int(i) == menu_->focus;
         if (focused) rect(x + 18, top, w - 36, line - 4, color::white, 8);
         text(Font::Body, x + 32, middle(Font::Body, top + (line - 4) / 2), focused ? color::background : color::text, menu_->lines[i].label);
+        onTap(x + 18, top, w - 36, line, ButtonA, [this, i] {
+            if (menu_) menu_->focus = int(i);
+        });
     }
     float hint = x + 32;
     hint += key(hint, y + h - 32, "A") + 8;
     hint += text(Font::Small, hint, middle(Font::Small, y + h - 32), color::text, "Choose") + 24;
+    onTap(hint - 12, y + h - 58, 110, 52, ButtonB);
     hint += key(hint, y + h - 32, "B") + 8;
     text(Font::Small, hint, middle(Font::Small, y + h - 32), color::text, "Close");
 }
@@ -469,15 +579,21 @@ void App::drawDetails() {
     const auto &overview = media.description.empty() ? media.summary.overview : media.description;
     y += paragraph(Font::Body, margin, y, 620, longTitle ? 3 : 5, color::text, overview) + 22;
     const float content = y + details.scroll;
-    float reach = 0; // how far down the focused row goes, unscrolled
+    struct Span {
+        float top, bottom; // unscrolled
+    };
+    std::vector<Span> spans; // of the rows
 
     if (!details.error.empty()) {
         paragraph(Font::Body, margin, y, 700, 3, color::bad, details.error);
         text(Font::Body, margin, y + 80, color::dim, "Press X to try again.");
+        onTap(margin - 12, y - 12, 724, 130, ButtonX);
     } else if (!details.loaded) {
         spinner(margin + 22, y + 24, 16, now_);
     }
     for (const auto row : rows) {
+        const auto focusRow = [&details, index = int(spans.size())] { details.row = index; };
+        spans.push_back({y + details.scroll, 0});
         if (row == DetailRow::Play) {
             const bool playable = canPlay(details);
             const auto id = episodeToPlay(details);
@@ -493,6 +609,10 @@ void App::drawDetails() {
                 rect(x, y, w, 48, onPlay ? color::white : fade(color::white, 0.18f), 8);
                 playSign(x + 28, y + 24, 17, ink);
                 text(Font::Title, x + 50, middle(Font::Title, y + 24), ink, label);
+                onTap(x, y - 6, w, 60, ButtonA, [&details, focusRow] {
+                    focusRow();
+                    details.button = 0;
+                }, place ? ButtonX + 0u : 0u);
                 x += w + 12;
             }
             const bool listed = list_.has(media.summary.id);
@@ -502,6 +622,10 @@ void App::drawDetails() {
             rect(x, y, w, 48, onList ? color::white : fade(color::white, 0.18f), 8);
             listSign(x + 28, y + 24, 16, listed, ink);
             text(Font::Title, x + 46, middle(Font::Title, y + 24), ink, list);
+            onTap(x, y - 6, w, 60, ButtonA, [&details, focusRow] {
+                focusRow();
+                details.button = 1;
+            });
             x += w;
             if (place) {
                 x += 22;
@@ -511,6 +635,7 @@ void App::drawDetails() {
                 x += text(Font::Body, x, middle(Font::Body, y + 24), color::text,
                           lasting(int(place->duration - place->position)) + " left") + 26;
                 if (focused(row)) {
+                    onTap(x - 12, y - 6, 150, 60, ButtonX);
                     x += key(x, y + 24, "X") + 8;
                     text(Font::Body, x, middle(Font::Body, y + 24), color::text, "Start over");
                 }
@@ -526,6 +651,12 @@ void App::drawDetails() {
                 const float left = x - offset, w = textWidth(Font::Body, name) + 28;
                 rect(left, y, w, 34, chosen ? (focused(row) ? color::white : fade(color::white, 0.22f)) : fade(color::panel, 0.9f), 17);
                 text(Font::Body, left + 14, middle(Font::Body, y + 17), chosen && focused(row) ? color::background : chosen ? color::white : color::dim, name);
+                onTap(left - 5, y - 10, w + 10, 54, 0, [&details, focusRow, i] {
+                    focusRow();
+                    if (details.season == int(i)) return;
+                    details.season = int(i);
+                    details.episodes = {};
+                });
                 x += w + 10;
             }
             y += 54;
@@ -536,17 +667,31 @@ void App::drawDetails() {
             }
             drawEpisodes(details, episodesOf(media, seasons[size_t(details.season)]), y, focused(row));
         } else {
-            drawShelf("More like this", media.related, details.related, y, focused(row));
+            drawShelf("More like this", media.related, details.related, y, focused(row), false, nullptr, focusRow);
             y += shelfHeight;
         }
-        if (focused(row)) reach = y + details.scroll;
+        spans.back().bottom = y + details.scroll;
     }
     if (details.loaded && series && media.episodes.empty() && y < height)
         text(Font::Body, margin, content - details.scroll - 4, color::dim,
              media.related.empty() ? "This series has no episodes yet." : "");
-    slide(details.scroll, std::max(0.0f, reach - 700));
+    // With buttons, the page goes down as far as the focused row needs. A finger may
+    // leave it anywhere that shows this row.
+    const auto lowest = [](const Span &span) { return std::max(0.0f, span.bottom - 700); };
+    const auto highest = [lowest](const Span &span) { return std::max(lowest(span), span.top - 80); };
+    const Span at = spans.empty() ? Span{0, 0} : spans[size_t(std::clamp(details.row, 0, int(spans.size()) - 1))];
+    const float most = spans.empty() ? 0 : lowest(spans.back());
+    slide(details.scroll, byTouch_ ? std::clamp(details.scroll, lowest(at), highest(at)) : lowest(at));
+    onDrag(0, 0, width, height, Axis::Y, details.scroll, most, [&details, spans, lowest, highest] {
+        if (spans.empty()) return;
+        const auto &now = spans[size_t(std::clamp(details.row, 0, int(spans.size()) - 1))];
+        if (details.scroll >= lowest(now) && details.scroll <= highest(now)) return;
+        for (size_t i = 0; i < spans.size(); ++i)
+            if (lowest(spans[i]) <= details.scroll) details.row = int(i);
+    });
     // Whatever scrolls up passes under this.
     if (details.scroll > 1) gradientY(0, 0, width, 70, color::background, fade(color::background, 0));
+    if (byTouch_) drawBack(40);
 }
 
 void App::drawEpisodes(Details &details, const Episodes &episodes, float &y, bool focused) {
@@ -554,6 +699,9 @@ void App::drawEpisodes(Details &details, const Episodes &episodes, float &y, boo
     auto &shelf = details.episodes;
     const float at = float(shelf.focus) * step, last = std::max(0.0f, float(episodes.size()) * step - 1168);
     slide(shelf.scroll, std::clamp(std::clamp(shelf.scroll, at - 860, std::max(at - 40, 0.0f)), 0.0f, last));
+    onDrag(0, y, width, h + 38, Axis::X, shelf.scroll, last, [&shelf, count = episodes.size()] {
+        keepInView(shelf.focus, shelf.scroll, step, 40, 860, count);
+    });
     // A small label on the picture
     auto label = [&](float x, float center, const std::string &s, bool fromRight) {
         const float lw = textWidth(Font::Small, s) + 14;
@@ -586,6 +734,12 @@ void App::drawEpisodes(Details &details, const Episodes &episodes, float &y, boo
         if (chosen) outline(x - 3, y - 3, w + 6, h + 6, color::white, 3, 12);
         text(Font::Small, x, y + h + 9, chosen ? color::white : color::dim,
              e.title.empty() ? "Episode " + std::to_string(e.number) : e.title, w);
+        onTap(x, y, w, h + 35, ButtonA, [this, &details, i] {
+            const auto rows = detailRows(details);
+            const auto row = std::find(rows.begin(), rows.end(), DetailRow::Episodes);
+            if (!episodesOpen_ && row != rows.end()) details.row = int(row - rows.begin());
+            details.episodes.focus = int(i);
+        }, placeOf(e.id) && !episodesOpen_ ? ButtonX + 0u : 0u);
     }
     y += h + 38;
     if (!described) {
@@ -611,6 +765,8 @@ void App::drawNews() {
     constexpr float w = 820, h = 540, x = (width - w) / 2, y = (height - h) / 2, inside = x + 44, top = y + 104, room = h - 180;
     rect(0, 0, width, height, fade(color::background, 0.8f));
     rect(x, y, w, h, color::panel, 16);
+    touch_.cover();
+    onDrag(x, top, w, room, Axis::Y, newsScroll_, newsRoom_, {});
     text(Font::Title, inside, y + 30, color::white, "Updated to " + hooks_.news->version);
     text(Font::Body, inside, y + 66, color::dim, "What's new");
     clip(x, top, w, room);
@@ -630,6 +786,7 @@ void App::drawNews() {
         rect(x + w - 20, top + (room - bar) * newsScroll_ / newsRoom_, 4, bar, fade(color::white, 0.35f), 2);
     }
     const float line = y + h - 38;
+    onTap(inside - 16, line - 30, 120, 60, ButtonA);
     float hint = inside + key(inside, line, "A") + 8;
     hint += text(Font::Body, hint, middle(Font::Body, line), color::text, "Close") + 28;
     if (newsRoom_ > 0) {
@@ -642,6 +799,7 @@ void App::drawUpdate() {
     constexpr float w = 640, h = 230, x = (width - w) / 2, y = (height - h) / 2, inside = x + 44;
     rect(0, 0, width, height, fade(color::background, 0.8f));
     rect(x, y, w, h, color::panel, 16);
+    touch_.cover();
     const bool failed = !updateError_.empty();
     text(Font::Title, inside, y + 30, color::white, (failed ? "Could not update to " : "Updating to ") + release_->version);
     if (failed) {
@@ -657,9 +815,11 @@ void App::drawUpdate() {
     const float line = y + h - 38;
     float hint = inside;
     if (failed) {
+        onTap(hint - 14, line - 30, 145, 60, ButtonA);
         hint += key(hint, line, "A") + 8;
         hint += text(Font::Body, hint, middle(Font::Body, line), color::text, "Try again") + 28;
     }
+    onTap(hint - 14, line - 30, 120, 60, ButtonB);
     hint += key(hint, line, "B") + 8;
     text(Font::Body, hint, middle(Font::Body, line), color::text, "Later");
 }
@@ -676,6 +836,7 @@ void App::drawOpening() {
     if (session_.state() == State::Failed) {
         centered(Font::Title, 640, 230, color::white, title, 900);
         failure(session_.error(), "Press B to go back.");
+        touch_.cover([this] { tapped_ |= ButtonB; });
         return;
     }
     logo(640, 300, 44 + 3 * float(std::sin(now_ * 4)), 1);
@@ -683,11 +844,12 @@ void App::drawOpening() {
     const auto *episode = findEpisode(opened_.back().media, place_.episode);
     centered(Font::Body, 640, 412, color::dim,
              episode ? episodeName(episode->season, episode->number) + (episode->title.empty() ? "" : "  " + episode->title) : "Opening...", 900);
-    hints({{"B", "Cancel"}});
+    drawHints({{"B", "Cancel"}});
 }
 
 void App::drawPlayback() {
     const auto &status = player_.status();
+    touch_.target(0, 0, width, height, [this] { tapFilm(); }, {}, true);
     if (status.buffering) {
         circle(640, 350, 54, fade(color::background, 0.6f));
         spinner(640, 350, 38, now_);
@@ -711,6 +873,8 @@ void App::drawPlayback() {
             auto part = [&](double seconds) {
                 return status.duration > 0 ? room * float(std::clamp(seconds / status.duration, 0.0, 1.0)) : 0;
             };
+            if (visible && !options_ && status.duration > 0)
+                touch_.slider(margin - 30, 606, room + 60, 56, [this, room](float x) { scrub((x - margin) / room); });
             rect(margin, 634, room, 6, fade(color::white, 0.22f * alpha), 3);
             if (part(status.bufferedUntil) > 6) rect(margin, 634, part(status.bufferedUntil), 6, fade(color::white, 0.3f * alpha), 3);
             if (part(position) > 6) rect(margin, 634, part(position), 6, fade(color::coral, alpha), 3);
@@ -727,7 +891,7 @@ void App::drawPlayback() {
         if (!options_ && !episodesOpen_) {
             Hints all{{"A", status.paused ? "Play" : "Pause"}, {"\xE2\x86\x90 \xE2\x86\x92", "10 s"}, {"L R", "60 s"}, {"X", "Options"}, {"B", "Stop"}};
             if (hasEpisodes()) all.insert(all.end() - 2, {"\xE2\x86\x93", "Episodes"});
-            hints(all, alpha);
+            visible ? drawHints(all, alpha) : void(hints(all, alpha));
         }
     }
     if (const auto *next = options_ || episodesOpen_ ? nullptr : nextInCredits()) {
@@ -736,8 +900,24 @@ void App::drawPlayback() {
         rect(x, 500, w, 52, fade(color::background, 0.88f), 10);
         outline(x, 500, w, 52, fade(color::white, 0.35f), 1.5f, 10);
         text(Font::Title, x + 16 + key(x + 16, 526, "Y") + 12, middle(Font::Title, 526), color::white, label);
+        onTap(x - 8, 490, w + 16, 72, ButtonY);
     }
-    if (status.paused && !status.buffering && !options_ && !episodesOpen_ && !controlsHidden_) {
+    if (byTouch_ && visible && !status.buffering && !options_ && !episodesOpen_) { // buttons for a finger
+        for (const int side : {-1, 1}) {
+            const float x = 640 + 170 * float(side);
+            circle(x, 350, 38, fade(color::background, 0.6f));
+            centered(Font::Title, x, middle(Font::Title, 350), color::white, side < 0 ? "-10" : "+10");
+            onTap(x - 50, 300, 100, 100, side < 0 ? ButtonLeft : ButtonRight);
+        }
+        circle(640, 350, 46, fade(color::background, 0.6f));
+        if (status.paused) {
+            playSign(644, 350, 40, color::white);
+        } else {
+            rect(623, 330, 12, 40, color::white, 3);
+            rect(645, 330, 12, 40, color::white, 3);
+        }
+        onTap(580, 290, 120, 120, ButtonA);
+    } else if (status.paused && !status.buffering && !options_ && !episodesOpen_ && !controlsHidden_) {
         circle(640, 350, 46, fade(color::background, 0.6f));
         rect(623, 330, 12, 40, color::white, 3);
         rect(645, 330, 12, 40, color::white, 3);
@@ -749,6 +929,8 @@ void App::drawPlayback() {
 void App::drawEpisodePanel() {
     auto &details = opened_.back();
     const auto seasons = seasonsOf(details.media);
+    touch_.cover([this] { tapped_ |= ButtonB; });
+    touch_.target(0, 366, width, height - 366, {});
     gradientY(0, 200, width, 180, fade(color::background, 0), fade(color::background, 0.94f));
     rect(0, 380, width, height - 380, fade(color::background, 0.94f));
     const int season = seasons[size_t(details.season)];
@@ -757,7 +939,7 @@ void App::drawEpisodePanel() {
     drawEpisodes(details, episodesOf(details.media, season), y, true);
     Hints all{{"A", "Play"}, {"B", "Close"}};
     if (seasons.size() > 1) all.insert(all.begin() + 1, {"L R", "Season"});
-    hints(all);
+    drawHints(all);
 }
 
 // Between two episodes.
@@ -794,22 +976,35 @@ void App::drawUpNext() {
         rect(margin, y, bw, 52, IM_COL32(176, 180, 196, 255), 8);
         unclip();
     }
+    onTap(margin, y - 6, bw, 64, ButtonA);
     playSign(margin + 30, y + 26, 18, color::background);
     text(Font::Title, margin + 54, middle(Font::Title, y + 26), color::background, label);
-    hints({{"A", upNext_->ask ? "Keep watching" : "Play now"}, {"B", "Stop"}});
+    drawHints({{"A", upNext_->ask ? "Keep watching" : "Play now"}, {"B", "Stop"}});
 }
 
 void App::drawOptions() {
     constexpr float left = 860, line = 40;
     rect(left, 0, width - left, height, fade(color::background, 0.94f));
+    touch_.cover([this] { tapped_ |= ButtonB; });
+    touch_.target(left, 0, width - left, height, {});
     const auto lines = options();
     int choice = 0;
     float y = 36, focusY = 0;
+    std::vector<float> tops; // of what can be chosen
     for (const auto &option : lines) {
+        if (option.choose) tops.push_back(y);
         if (option.choose && choice++ == optionFocus_) focusY = y;
         y += option.choose || option.disabled ? line : line + 14;
     }
-    slide(optionScroll_, std::clamp(focusY - 420, 0.0f, std::max(y - 660, 0.0f)));
+    const float most = std::max(y - 660, 0.0f);
+    slide(optionScroll_, std::clamp(byTouch_ ? std::clamp(optionScroll_, focusY - 620, focusY - 10) : focusY - 420, 0.0f, most));
+    onDrag(left, 0, width - left, 664, Axis::Y, optionScroll_, most, [this, tops] {
+        const auto first = std::lower_bound(tops.begin(), tops.end(), optionScroll_ + 10),
+                   end = std::upper_bound(first, tops.end(), optionScroll_ + 620);
+        if (first == end) return;
+        optionFocus_ = std::clamp(optionFocus_, int(first - tops.begin()), int(end - tops.begin()) - 1);
+        optionName_.clear(); // or the focus goes back to the line of that name
+    });
     choice = 0;
     y = 36 - optionScroll_;
     clip(left, 0, width - left, 664);
@@ -829,10 +1024,14 @@ void App::drawOptions() {
         if (option.selected) circle(left + 40, y + (line - 4) / 2, 5, color::coral);
         text(Font::Body, left + 58, middle(Font::Body, y + (line - 4) / 2), focused ? color::background : option.selected ? color::white : color::dim,
              option.label, width - left - 100);
+        onTap(left, y - 2, width - left, line, ButtonA, [this, index = choice - 1] {
+            optionFocus_ = index;
+            optionName_.clear();
+        });
         y += line;
     }
     unclip();
-    hints({{"A", "Choose"}, {"L R", "Section"}, {"B", "Close"}});
+    drawHints({{"A", "Choose"}, {"L R", "Section"}, {"B", "Close"}});
 }
 
 } // namespace pp

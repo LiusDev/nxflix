@@ -30,6 +30,8 @@ float ease(float t);                  // 0..1, clamped, slowing down at the end
 void begin(); // once a frame, before anything below
 void clip(float x, float y, float w, float h);
 void unclip();
+// Cuts a rectangle down to what clip() shows. Its size may become negative.
+void cut(float &x, float &y, float &w, float &h);
 
 void rect(float x, float y, float w, float h, ImU32 color, float round = 0);
 void outline(float x, float y, float w, float h, ImU32 color, float thickness, float round = 0);
@@ -53,7 +55,8 @@ float paragraph(Font font, float x, float y, float maxWidth, int maxLines, ImU32
 // A controller button, such as "A" or "L", centred on the line y. Returns its width.
 float key(float x, float y, const char *name, float alpha = 1);
 using Hints = std::vector<std::pair<const char *, const char *>>;
-void hints(const Hints &hints, float alpha = 1); // at the bottom right
+// At the bottom right. Returns where each one starts, and where the last ends.
+std::vector<float> hints(const Hints &hints, float alpha = 1);
 
 void spinner(float x, float y, float radius, double now);
 void playSign(float x, float y, float size, ImU32 color);

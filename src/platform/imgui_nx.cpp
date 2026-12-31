@@ -42,6 +42,7 @@ PadState s_pad;
 bool imgui::nx::init() {
     padConfigureInput(1, HidNpadStyleSet_NpadStandard);
     padInitializeDefault(&s_pad);
+    hidInitializeTouchScreen();
 
     return pp::ui::loadFonts("romfs:/ui");
 }
@@ -60,3 +61,18 @@ u64 imgui::nx::newFrame(unsigned width, unsigned height) {
 }
 
 u64 imgui::nx::heldButtons() { return padGetButtons(&s_pad); }
+
+pp::Touch imgui::nx::touch() {
+    static bool down = false;
+    static u32 finger = 0;
+    HidTouchScreenState state{};
+    if (!hidGetTouchScreenStates(&state, 1)) state.count = 0;
+    const HidTouchState *found = nullptr;
+    for (s32 i = 0; i < state.count && !found; ++i)
+        if (!down || state.touches[i].finger_id == finger) found = &state.touches[i];
+    // Another finger that stays on the screen counts from the next frame on.
+    down = found;
+    if (!found) return {};
+    finger = found->finger_id;
+    return {true, float(found->x), float(found->y)}; // always out of 1280x720
+}

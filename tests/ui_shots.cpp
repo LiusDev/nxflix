@@ -175,6 +175,14 @@ int main(int argc, char **argv) {
         save(directory + file);
         last = std::chrono::steady_clock::now(); // saving is slow; the UI should not notice
     };
+    auto tap = [&](float x, float y) {
+        for (const bool down : {true, true, false, false}) {
+            io.DeltaTime = 0.016f;
+            ImGui::NewFrame();
+            shown->frame(0, 0, {down, x, y});
+            ImGui::Render();
+        }
+    };
     auto press = [&](unsigned button, int times = 1, double after = 0.12) {
         for (int i = 0; i < times; ++i) {
             frame(button);
@@ -215,6 +223,8 @@ int main(int argc, char **argv) {
     press(ButtonA);
     wait(2.5);
     shot("genre");
+    tap(700, 100);
+    shot("genre-touch");
     press(ButtonY);
     wait(2.5);
     shot("results");
@@ -233,6 +243,8 @@ int main(int argc, char **argv) {
     press(ButtonDown, 3);
     wait(1.5);
     shot("details-related");
+    tap(700, 30); // beside everything
+    shot("details-touch");
     press(ButtonUp, 5);
     press(ButtonA);
     wait(0.8);
@@ -242,6 +254,9 @@ int main(int argc, char **argv) {
     press(ButtonA);
     wait(1);
     shot("paused");
+    tap(640, 200);
+    tap(640, 200);
+    shot("paused-touch");
     press(ButtonRight, 3, 0.05);
     shot("seeking");
     wait(3);

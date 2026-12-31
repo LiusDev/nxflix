@@ -1,4 +1,4 @@
-// The controller-driven UI: home, lists, details, playback. Uses ImGui's draw
+// The UI, for buttons and fingers: home, lists, details, playback. Uses ImGui's draw
 // lists but no libnx, so tests can drive it on a PC.
 #pragma once
 #include <atomic>
@@ -18,6 +18,7 @@
 #include "../core/update.hpp"
 #include "image_cache.hpp"
 #include "mpv_player.hpp"
+#include "touch.hpp"
 
 namespace pp {
 
@@ -61,7 +62,8 @@ public:
     ~App(); // keeps the place in the title that is playing
 
     // Call between ImGui::NewFrame() and ImGui::Render().
-    void frame(unsigned pressed, unsigned held = 0);
+    void frame(unsigned pressed, unsigned held = 0, const Touch &touch = {});
+    const TouchInput &touch() const { return touch_; }
 
     bool exitRequested() const { return exit_; }
     bool updateReady() const { return updateReady_; } // downloaded; install it after the exit
@@ -102,6 +104,13 @@ private:
     enum class DetailRow { Play, Seasons, Episodes, Related };
 
     // Input and data (app.cpp)
+    void update(unsigned pressed, unsigned held);
+    // What fingers can do on the screen being drawn. A tap puts the focus on
+    // something and presses a button, which the next frame handles.
+    void onTap(float x, float y, float w, float h, unsigned button, const std::function<void()> &focus = {}, unsigned hold = 0);
+    void onDrag(float x, float y, float w, float h, TouchInput::Axis axis, float &scroll, float most, std::function<void()> refocus);
+    void tapFilm();
+    void scrub(double part); // of the film's length
     void pollUpdate();
     bool dialogOpen() const { return hooks_.news || release_; }
     void updateDialog(unsigned pressed, unsigned held);
@@ -189,7 +198,7 @@ private:
     void drawBackdrop(const MediaSummary *title, float x, float y, float w, float h, float end, float strength);
     void drawCard(const MediaSummary &title, float x, float y, float w, bool focused, const History::Going *going = nullptr);
     void drawShelf(const std::string &heading, const std::vector<MediaSummary> &items, Shelf &shelf, float y, bool focused, bool ranked = false,
-                   const std::vector<History::Going> *going = nullptr);
+                   const std::vector<History::Going> *going = nullptr, std::function<void()> focusRow = {});
     void drawTopBar();
     void drawBrowsing();
     void drawHome();
@@ -203,6 +212,8 @@ private:
     void drawOptions();
     void drawEpisodePanel();
     void drawUpNext();
+    void drawHints(const std::vector<std::pair<const char *, const char *>> &hints, float alpha = 1);
+    void drawBack(float y); // for fingers, where no hint says how to leave
     void slide(float &value, float target) const; // moves smoothly, over some frames
 
     IMediaProvider &provider_;
@@ -211,6 +222,11 @@ private:
     ImageCache *images_;
     Settings settings_;
     double now_ = 0;
+    TouchInput touch_;
+    bool byTouch_ = false; // rather than with buttons, most recently
+    unsigned tapped_ = 0;  // buttons
+    double filmTapped_ = -1; // when, and on which side: -1, 0 or 1
+    int filmSide_ = 0;
     bool exit_ = false;
     std::optional<Release> release_; // newer than this one, and not put off
     bool updateReady_ = false;

@@ -25,12 +25,14 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
-// Reduced from NXMP's copy: no touch input, bundled font instead of the shared
+// Reduced from NXMP's copy: touch goes to the app instead of ImGui, bundled font instead of the shared
 // ones, and the frame size comes from the renderer.
 
 #pragma once
 
 #include <switch.h>
+
+#include "touch.hpp"
 
 namespace imgui::nx {
 
@@ -38,5 +40,6 @@ bool init();
 // Reads the controller and feeds the display size to ImGui. Returns HidNpadButton_* newly pressed.
 u64 newFrame(unsigned width, unsigned height);
 u64 heldButtons();
+pp::Touch touch(); // the first finger on the console's screen
 
 } // namespace imgui::nx

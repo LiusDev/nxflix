@@ -291,7 +291,7 @@ bool runApp(pp::Renderer &renderer, pp::Config config, bool fullMemory, ExitGuar
             renderer.begin();
             const u64 down = imgui::nx::newFrame(renderer.width(), renderer.height());
             ImGui::NewFrame();
-            app.frame(translate(down), translate(imgui::nx::heldButtons()));
+            app.frame(translate(down), translate(imgui::nx::heldButtons()), imgui::nx::touch());
             ImGui::Render();
 
             const bool playing = app.playback() == pp::PlaybackSession::State::Playing;

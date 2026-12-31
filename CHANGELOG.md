@@ -3,6 +3,11 @@
 The section of a version becomes its release notes, and the app shows it after
 updating.
 
+## 1.3.0
+
+- The touch screen works: tap to open, swipe to scroll, hold a poster for more
+- During a film: tap for the controls, tap twice at one side to go 10 s back or on, drag along the bar to seek
+
 ## 1.2.1
 
 - Fixed a case where no film would open until the app was started again ("loading failed")

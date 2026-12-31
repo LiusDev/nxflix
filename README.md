@@ -96,6 +96,16 @@ next start.
 | − | Settings | |
 | + | Exit | Exit |
 
+On the console's own screen everything works by touch too. A tap opens or chooses,
+a swipe scrolls, and a poster held for half a second shows what X shows. Play or an
+episode begun earlier, held as long, starts over. The hints at the edges are buttons
+as well, except Exit. During a film:
+
+- a tap shows the controls or hides them; the buttons in the middle pause and move by 10 s
+- two taps at the left or right go 10 s back or on, and each further one another 10 s
+- a finger on the bar seeks, once it lifts
+- a tap beside the options or the episodes closes them
+
 With the `backend` API the catalog has four tabs: Home, Movies, Series and
 Genres. Lists load further pages as you scroll, and Home adds shelves for the
 eight largest genres. Y opens the system keyboard, and then shows every match. On

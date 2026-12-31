@@ -130,6 +130,14 @@ void begin() {
 }
 void clip(float x, float y, float w, float h) { list->PushClipRect(at(x, y), at(x + w, y + h), true); }
 void unclip() { list->PopClipRect(); }
+void cut(float &x, float &y, float &w, float &h) {
+    const auto from = list->GetClipRectMin(), to = list->GetClipRectMax();
+    const float right = std::min(x + w, to.x / scale), bottom = std::min(y + h, to.y / scale);
+    x = std::max(x, from.x / scale);
+    y = std::max(y, from.y / scale);
+    w = right - x;
+    h = bottom - y;
+}
 
 void rect(float x, float y, float w, float h, ImU32 color, float round) {
     list->AddRectFilled(at(x, y), at(x + w, y + h), color, round * scale);
@@ -215,13 +223,17 @@ float key(float x, float y, const char *name, float alpha) {
     return key.width / scale;
 }
 
-void hints(const Hints &hints, float alpha) {
+std::vector<float> hints(const Hints &hints, float alpha) {
+    std::vector<float> starts;
     float x = width - margin + 22;
     for (const auto &[name, label] : hints) x -= keyFor(name).width / scale + 7 + textWidth(Font::Small, label) + 22;
     for (const auto &[name, label] : hints) {
+        starts.push_back(x);
         x += key(x, 692, name, alpha) + 7;
         x += text(Font::Small, x, middle(Font::Small, 692), fade(color::text, alpha), label) + 22;
     }
+    starts.push_back(x);
+    return starts;
 }
 
 void spinner(float x, float y, float radius, double now) {
